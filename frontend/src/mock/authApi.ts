@@ -1,6 +1,6 @@
 /**
  * 인증과 부서·계정·업체·서약서 양식·가격 산식 보관함(AuthApi, AdminMasterApi).
- * 로그인 방식은 이 파일에만 있다. UWIN·SSO를 연계할 때는 이 부분만 바꾼다.
+ * 로그인 방식은 이 파일에만 있다.
  */
 import type { AdminMasterApi, AuthApi, IssuedAccount, UpdatedUser, UserInput, VendorInput } from '../api/contract'
 import { validatePriceFormula } from '../domain/priceFormula'
@@ -65,8 +65,8 @@ export function createAuthApi(ctx: Ctx): AuthApi {
     async login(loginId, password) {
       const typedId = String(loginId ?? '').trim()
       const user = ctx.read().users.find((row) => row.loginId === typedId)
-      const usable = user !== undefined && user.isActive && user.authProvider === 'LOCAL' && user.passwordHash !== null
-      const matched = usable && (await hashPassword(String(password ?? ''), user.passwordSalt ?? '')) === user.passwordHash
+      const usable = user !== undefined && user.isActive
+      const matched = usable && (await hashPassword(String(password ?? ''), user.passwordSalt)) === user.passwordHash
       if (!matched) {
         // 정지된 계정, 없는 아이디, 틀린 비밀번호를 구별해 알려주지 않는다.
         ctx.write((db) => {
@@ -103,11 +103,8 @@ export function createAuthApi(ctx: Ctx): AuthApi {
 
     async changePassword(currentPassword, newPassword) {
       const me = requireUser(ctx, ctx.read(), { allowMustChange: true })
-      if (me.authProvider !== 'LOCAL' || me.passwordHash === null) {
-        fail('CONFLICT', '통합인증(SSO) 계정은 여기서 비밀번호를 바꿀 수 없습니다.')
-      }
       const next = String(newPassword ?? '')
-      if ((await hashPassword(String(currentPassword ?? ''), me.passwordSalt ?? '')) !== me.passwordHash) {
+      if ((await hashPassword(String(currentPassword ?? ''), me.passwordSalt)) !== me.passwordHash) {
         fail('VALIDATION', '현재 비밀번호가 맞지 않습니다. 다시 입력해 주세요.')
       }
       if (next.length < MIN_PASSWORD_LENGTH) {
@@ -316,8 +313,6 @@ export function createMasterApi(ctx: Ctx): AdminMasterApi {
           role: input.role,
           evaluatorType: input.role === 'EVALUATOR' ? input.evaluatorType : null,
           departmentId,
-          authProvider: 'LOCAL' as const,
-          externalId: null,
           mustChangePassword: true,
           isActive: true,
           lastLoginAt: null,
@@ -345,7 +340,7 @@ export function createMasterApi(ctx: Ctx): AdminMasterApi {
         }
         assertMovable(db, row, departmentId)
         // 이전 부서의 관리자가 아는 비밀번호나 열어 둔 로그인으로 새 부서의 사업을 볼 수 없게 한다.
-        const moved = row.role === 'EVALUATOR' && row.departmentId !== departmentId && row.authProvider === 'LOCAL'
+        const moved = row.role === 'EVALUATOR' && row.departmentId !== departmentId
         const before = toUser(clone(row))
         Object.assign(row, fields)
         row.evaluatorType = row.role === 'EVALUATOR' ? input.evaluatorType : null
@@ -363,7 +358,6 @@ export function createMasterApi(ctx: Ctx): AdminMasterApi {
       return ctx.write((db) => {
         const scope = requireAdmin(ctx, db)
         const row = scope.manageableUser(id)
-        if (row.authProvider !== 'LOCAL') fail('CONFLICT', '통합인증(SSO) 계정은 비밀번호를 초기화할 수 없습니다.')
         replacePassword(db, scope.me, row, issued)
         return { user: clone(toUser(row)), tempPassword: issued.tempPassword }
       })

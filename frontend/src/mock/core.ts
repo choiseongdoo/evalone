@@ -134,7 +134,7 @@ interface SessionData {
   userId: Id
   loginId: string
   /** 로그인할 때의 비밀번호 솔트. 비밀번호를 정할 때마다 새로 만들므로, 달라졌으면 옛 비밀번호로 연 로그인이다. */
-  passwordSalt: string | null
+  passwordSalt: string
 }
 
 export function setSession(ctx: Ctx, user: UserRow | null): void {
@@ -159,8 +159,7 @@ export function currentUser(ctx: Ctx, db: Db): UserRow | null {
   if (data === null || typeof data !== 'object') return null
   const user = db.users.find((row) => row.id === data.userId && row.loginId === data.loginId)
   if (user === undefined || !user.isActive) return null
-  // 통합인증(SSO) 계정은 비밀번호가 없으므로 견주지 않는다.
-  if (user.authProvider === 'LOCAL' && user.passwordSalt !== data.passwordSalt) return null
+  if (user.passwordSalt !== data.passwordSalt) return null
   return user
 }
 

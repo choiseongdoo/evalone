@@ -63,8 +63,8 @@ export const SESSION_KEY = 'evalone:session:v1'
  * 프로토타입 한정이다. 실제 시스템은 서버에서 argon2id를 쓴다(docs/04-erd.md users.password_hash).
  */
 export interface UserRow extends User {
-  passwordHash: string | null
-  passwordSalt: string | null
+  passwordHash: string
+  passwordSalt: string
 }
 
 /** 변경 요청을 승인한 시점의 평가 내용. 다시 제출할 때 이 값과 견주어 변경이력을 만든다. */
@@ -254,7 +254,6 @@ function assertChecks(db: Db): void {
   for (const row of db.users) {
     assertChoice(row.role, LABELS.role, 'users.role')
     assertOptionalChoice(row.evaluatorType, LABELS.evaluatorType, 'users.evaluator_type')
-    assertChoice(row.authProvider, { LOCAL: 1, SSO: 1 }, 'users.auth_provider')
     if (row.role === 'DEPT_ADMIN' ? row.departmentId === null : row.role === 'ADMIN' && row.departmentId !== null) {
       throw new StorageRuleError('users.department_id: 부서관리자는 소속 부서가 있어야 하고 전체관리자는 없어야 합니다.')
     }
@@ -388,11 +387,6 @@ export function assertStorageRules(prev: Db, next: Db): void {
   // 8. UNIQUE 제약
   assertUnique(next.departments, (row) => row.name, 'departments: 부서 이름이 겹칩니다.')
   assertUnique(next.users, (user) => user.loginId.toLowerCase(), 'users: 로그인 아이디가 겹칩니다.')
-  assertUnique(
-    next.users,
-    (user) => (user.externalId === null ? null : `${user.authProvider}:${user.externalId}`),
-    'users: 외부 인증 식별자가 겹칩니다.',
-  )
   assertUnique(next.vendors, (row) => row.businessNo, 'vendors: 사업자등록번호가 겹칩니다.')
   assertUnique(next.priceFormulaTemplates, (row) => row.name, 'price_formula_templates: 산식 이름이 겹칩니다.')
   assertUnique(

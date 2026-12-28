@@ -366,8 +366,6 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
       position: user.position,
       phone: `010-0000-${String(index + 1).padStart(4, '0')}`,
       email: user.noEmail ? null : `${user.loginId}@example.com`,
-      authProvider: 'LOCAL',
-      externalId: null,
       mustChangePassword: false,
       isActive: true,
       lastLoginAt: null,

@@ -185,10 +185,10 @@ export interface AdminMasterApi {
    * 그 부서 소속으로 바꿀 수 없다(CONFLICT). 공용(null)으로 바꾸는 것은 언제나 된다.
    * 위원의 관리 부서가 실제로 바뀌면(공용으로, 공용에서 바꾸는 것 포함) 비밀번호 초기화(resetPassword)와 똑같이
    * 새 임시 비밀번호를 발급하고 열려 있던 로그인을 끊는다. 이전 부서의 관리자가 알던 비밀번호를 쓸 수 없게 하기 위해서다.
-   * 관리 부서가 그대로이거나, 부서관리자의 소속 부서를 바꾸거나, SSO 계정이면 비밀번호와 로그인을 건드리지 않는다.
+   * 관리 부서가 그대로이거나 부서관리자의 소속 부서를 바꾸면 비밀번호와 로그인을 건드리지 않는다.
    */
   updateUser(id: Id, input: Omit<UserInput, 'loginId' | 'role'>): Promise<UpdatedUser>
-  /** 새 임시 비밀번호를 발급하고 첫 로그인 때 바꾸게 한다. 옛 비밀번호로 연 로그인은 끊긴다. SSO 계정은 CONFLICT */
+  /** 새 임시 비밀번호를 발급하고 첫 로그인 때 바꾸게 한다. 옛 비밀번호로 연 로그인은 끊긴다. */
   resetPassword(id: Id): Promise<IssuedAccount>
   setUserActive(id: Id, isActive: boolean): Promise<User>
 

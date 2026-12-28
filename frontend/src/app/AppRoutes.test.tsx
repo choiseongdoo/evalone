@@ -58,14 +58,14 @@ afterEach(() => {
 })
 
 describe('앱 틀', () => {
-  it('로그인하지 않았으면 로그인 화면을 보여주고 SSO 버튼은 비활성이다', async () => {
+  it('로그인하지 않았으면 시스템 이름과 부제가 있는 로그인 화면을 보여준다', async () => {
     renderApp('/admin')
     expect(await screen.findByRole('heading', { name: '로그인' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '아이디' })).toBeInTheDocument()
     expect(screen.getByLabelText('비밀번호')).toHaveAttribute('type', 'password')
-    const sso = screen.getByRole('button', { name: '통합 로그인(SSO)' })
-    expect(sso).toBeDisabled()
-    expect(sso).toHaveAccessibleDescription('향후 UWIN·SSO 연계 예정')
+    expect(screen.getByRole('heading', { name: '심사ONE' })).toBeInTheDocument()
+    expect(screen.getByText('울산대학교 제안서 평가시스템')).toBeInTheDocument()
+    expect(screen.queryByText(/SSO|통합 로그인/)).not.toBeInTheDocument()
     expect(screen.getByText('프로토타입 전용')).toBeInTheDocument()
   })
 

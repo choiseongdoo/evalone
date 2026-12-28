@@ -164,7 +164,7 @@ const submit = useApiMutation(() => api.submit(projectId), { successMessage: '�
 | `useProjectContext()` | 사업 상세 탭(A-03 ~ A-11) 전용. `{ summary: ProjectSummary, reload }`. `summary.project`가 사업이다 |
 | `paths` | 주소 만들기. `paths.admin.project(id, 'criteria')`, `paths.admin.projects`, `paths.eval.project(id, 'review')`, `paths.eval.vendor(id, pvId)`, `paths.eval.home` 등 |
 | `homePathFor(role)` | 역할의 첫 화면(`/admin`, `/eval`) |
-| `SYSTEM_NAME` | 시스템 이름("울산대학교 제안서 평가시스템"). 화면에 이름을 직접 적지 않고 이 값을 쓴다 |
+| `SYSTEM_NAME`, `SYSTEM_SUBTITLE` | 시스템 이름("심사ONE")과 부제("울산대학교 제안서 평가시스템"). 화면에 이름을 직접 적지 않고 이 값을 쓴다 |
 
 화면 파일은 `default export`만 지키면 된다. 경로와 틀은 `src/app/AppRoutes.tsx`가 정한다.
 

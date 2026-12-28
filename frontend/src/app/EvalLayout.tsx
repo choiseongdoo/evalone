@@ -6,7 +6,7 @@ import { Spinner } from '../ui/Spinner'
 import { useAuth } from './authContext'
 import { ErrorBoundary } from './ErrorBoundary'
 import { paths } from './paths'
-import { SYSTEM_NAME } from './systemName'
+import { SYSTEM_NAME, SYSTEM_SUBTITLE } from './systemName'
 import { useUiScope } from './useUiScope'
 
 export function EvalLayout() {
@@ -30,7 +30,7 @@ export function EvalLayout() {
       <header className="app-eval__topbar">
         <div className="app-eval__topbar-inner">
           <Link to={paths.eval.home} className="app-eval__brand">
-            {SYSTEM_NAME}
+            <span>{SYSTEM_NAME}</span> <span className="app-brand-subtitle">{SYSTEM_SUBTITLE}</span>
           </Link>
           <span className="app-topbar__spacer" />
           <div className="app-topbar__user">

@@ -1,4 +1,4 @@
-# DESIGN.md — 울산대학교 제안서 평가시스템 디자인 기준
+# DESIGN.md — 심사ONE(부제: 울산대학교 제안서 평가시스템) 디자인 기준
 
 이 저장소에서 화면을 만드는 사람과 AI 에이전트가 함께 보는 기준이다.
 
@@ -194,7 +194,7 @@
 
 - 화면군은 `<html data-scope="eval">`로 바뀐다(`useUiScope`). 크기 토큰이 바뀌므로 부품을 따로 만들지 않는다. 확인 창과 알림에도 함께 적용된다.
 - 로그인 화면은 평가위원도 쓰므로 큰 글씨다. 비밀번호 화면은 로그인한 사람의 화면군을 따른다.
-- 위쪽 막대는 흰 바탕에 UOU Green 띠, 시스템 이름은 `--color-primary`다. 시스템 이름은 `src/app/systemName.ts`의 값을 쓴다.
+- 위쪽 막대는 흰 바탕에 UOU Green 띠, 시스템 이름(심사ONE)은 `--color-primary`, 그 아래 부제는 `--color-text-muted`의 작은 글씨다. 둘 다 `src/app/systemName.ts`의 값을 쓴다.
 
 ## 6. 부품
 

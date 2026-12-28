@@ -129,7 +129,7 @@ function UserFormBody({
   }
 
   const willResetPassword =
-    editing !== null && isEvaluator && editing.authProvider === 'LOCAL' && departmentId !== editing.departmentId
+    editing !== null && isEvaluator && departmentId !== editing.departmentId
 
   const departmentOptions = departments
     .filter((row) => row.isActive || row.id === editing?.departmentId || row.id === fixedDepartmentId)

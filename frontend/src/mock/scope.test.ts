@@ -610,16 +610,6 @@ describe('위원의 관리 부서가 바뀌면 이전 비밀번호와 로그인�
     expect(await manager.me()).toMatchObject({ departmentId: 2 })
   })
 
-  it('통합인증(SSO) 위원은 비밀번호가 없으므로 부서만 바뀐다', async () => {
-    const { browser, admin, id } = await openWithKnownPassword()
-    mutateDb(browser.storage, (db) => {
-      Object.assign(db.users.find((row) => row.id === id)!, { authProvider: 'SSO', externalId: 'sso-mover', passwordHash: null, passwordSalt: null })
-    })
-    const moved = await admin.updateUser(id, { ...PERSON, departmentId: null })
-    expect(moved).toMatchObject({ user: { departmentId: null, mustChangePassword: false }, tempPassword: null })
-    expect(browser.db().users.find((row) => row.id === id)?.passwordHash).toBeNull()
-  })
-
   it('비밀번호를 초기화하거나 본인이 바꾸면 옛 비밀번호로 연 다른 로그인이 끊긴다', async () => {
     const { browser, admin, id, oldTab } = await openWithKnownPassword()
     const mine = browser.tab()
@@ -670,7 +660,7 @@ describe('위원의 관리 부서가 바뀌면 이전 비밀번호와 로그인�
   })
 })
 
-describe('접근권한과 인증 계층(AGENTS.md 5장 6, 8번)', () => {
+describe('접근권한(AGENTS.md 5장 6번)', () => {
   it('배정되지 않은 평가위원은 사업과 제안서에 접근할 수 없고, 사업이 있는지도 알 수 없다', async () => {
     const browser = await openBrowser('ALL_SUBMITTED')
     const admin = await browser.as('admin1')
@@ -704,25 +694,5 @@ describe('접근권한과 인증 계층(AGENTS.md 5장 6, 8번)', () => {
     await expectApiError(outsider.listUsers(), 'FORBIDDEN')
     await expectApiError(outsider.listVendors(), 'FORBIDDEN')
     expect(raw(browser)).toBe(before)
-  })
-
-  it('업무 기능은 로그인 방식에 의존하지 않는다: 통합인증 계정으로도 똑같이 동작한다', async () => {
-    const browser = await openBrowser('IN_PROGRESS')
-    const evaluator = await browser.as('eval6')
-    const local = await evaluator.getMyProject(1)
-    // 통합인증으로 바뀐 계정: 비밀번호가 없고 외부 식별자가 있다. 세션은 인증 계층이 만든 것을 그대로 쓴다.
-    mutateDb(browser.storage, (db) => {
-      const user = db.users.find((row) => row.loginId === 'eval6')!
-      Object.assign(user, { authProvider: 'SSO', externalId: 'sso-0006', passwordHash: null, passwordSalt: null })
-    })
-    expect(await evaluator.getMyProject(1)).toEqual(local)
-    expect((await evaluator.me())?.loginId).toBe('eval6')
-    const saved = await evaluator.saveScore(1, 2, local.criteria.find((row) => row.name === '투입 인력')!.id, { gradeLevelId: 1 })
-    expect(saved.evaluations[1].scores).toHaveLength(6)
-    await expectApiError(evaluator.getResults(1), 'FORBIDDEN')
-    // 비밀번호를 쓰는 기능만 막힌다.
-    await expectApiError(browser.tab().login('eval6', 'demo1234!'), 'UNAUTHENTICATED')
-    await expectApiError(evaluator.changePassword('demo1234!', 'new-password-1'), 'CONFLICT')
-    await expectApiError((await browser.as('admin1')).resetPassword(8), 'CONFLICT')
   })
 })

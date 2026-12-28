@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { ApiError } from '../api/contract'
 import { useAuth } from '../app/authContext'
 import { homePathFor, paths, returnPathFor } from '../app/paths'
-import { SYSTEM_NAME } from '../app/systemName'
+import { SYSTEM_NAME, SYSTEM_SUBTITLE } from '../app/systemName'
 import { useUiScope } from '../app/useUiScope'
 import { isAdminRole } from '../domain/types'
 import { Button, ButtonLink } from '../ui/Button'
@@ -88,6 +88,7 @@ export default function PasswordPage() {
     <div className="app-auth">
       <div className="app-auth__brand">
         <p className="app-auth__brand-name">{SYSTEM_NAME}</p>
+        <p className="app-auth__brand-subtitle">{SYSTEM_SUBTITLE}</p>
       </div>
       <div className="app-auth__panel">
         <Card title="비밀번호 변경" headingLevel={1} description={`${user.name} 님 (${user.loginId})`}>

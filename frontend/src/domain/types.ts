@@ -19,7 +19,6 @@ export type IsoDateTime = string
  */
 export type Role = 'ADMIN' | 'DEPT_ADMIN' | 'EVALUATOR'
 export type EvaluatorType = 'INTERNAL' | 'EXTERNAL'
-export type AuthProvider = 'LOCAL' | 'SSO'
 
 export type ProjectStatus = 'DRAFT' | 'OPEN' | 'CONFIRMED'
 /** 정성 문항의 입력 방식. 문항마다 정한다. */
@@ -111,8 +110,6 @@ export interface User {
   position: string | null
   phone: string | null
   email: string | null
-  authProvider: AuthProvider
-  externalId: string | null
   mustChangePassword: boolean
   isActive: boolean
   lastLoginAt: IsoDateTime | null

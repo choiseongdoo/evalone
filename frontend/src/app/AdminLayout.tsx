@@ -8,7 +8,7 @@ import { Spinner } from '../ui/Spinner'
 import { useAuth } from './authContext'
 import { ErrorBoundary } from './ErrorBoundary'
 import { paths } from './paths'
-import { SYSTEM_NAME } from './systemName'
+import { SYSTEM_NAME, SYSTEM_SUBTITLE } from './systemName'
 import { useUiScope } from './useUiScope'
 import './app.css'
 
@@ -110,7 +110,7 @@ export function AdminLayout() {
           <span className="app-topbar__menu-icon" aria-hidden="true" />
         </button>
         <Link to={paths.admin.home} className="app-topbar__brand">
-          {SYSTEM_NAME}
+          <span>{SYSTEM_NAME}</span> <span className="app-brand-subtitle">{SYSTEM_SUBTITLE}</span>
         </Link>
         <span className="app-topbar__spacer" />
         <div className="app-topbar__user">

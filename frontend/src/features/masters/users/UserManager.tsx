@@ -185,7 +185,6 @@ export function UserManager({ roles, noun, title, description }: UserManagerProp
         <span className="row">
           {row.isActive ? <Badge tone="success">사용</Badge> : <Badge tone="danger">정지</Badge>}
           {row.isActive && row.mustChangePassword && <Badge tone="warning">임시 비밀번호</Badge>}
-          {row.authProvider === 'SSO' && <Badge tone="info">통합인증</Badge>}
         </span>
       ),
     },
@@ -202,15 +201,12 @@ export function UserManager({ roles, noun, title, description }: UserManagerProp
       nowrap: true,
       render: (row) => {
         const isMe = me?.id === row.id
-        const isSso = row.authProvider !== 'LOCAL'
         const locked = manageLockedReason(me, row)
         const resetReason =
           locked ??
           (isMe
             ? '본인 비밀번호는 화면 위쪽의 [비밀번호 변경]에서 바꿉니다.'
-            : isSso
-              ? '통합인증(SSO) 계정은 비밀번호를 초기화할 수 없습니다.'
-              : undefined)
+            : undefined)
         return (
           <span className="masters-actions">
             <Button size="sm" disabled={locked !== undefined} title={locked} onClick={() => openEdit(row)}>

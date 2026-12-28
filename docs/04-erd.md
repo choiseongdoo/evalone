@@ -62,8 +62,6 @@ erDiagram
         TEXT role
         TEXT evaluator_type
         INTEGER department_id FK
-        TEXT auth_provider
-        TEXT external_id
     }
     vendors {
         INTEGER id PK
@@ -244,7 +242,7 @@ erDiagram
 |---|---|---|---|
 | id | INTEGER | PK | |
 | login_id | TEXT | 필수, UNIQUE | 로그인 아이디 |
-| password_hash | TEXT | | argon2id 해시. SSO 계정은 NULL |
+| password_hash | TEXT | 필수 | argon2id 해시 |
 | name | TEXT | 필수 | 성명 |
 | role | TEXT | 필수, `ADMIN` / `DEPT_ADMIN` / `EVALUATOR` | 전체관리자 / 부서관리자 / 평가위원 |
 | evaluator_type | TEXT | `INTERNAL` / `EXTERNAL` | 내부·외부 구분. 평가위원만 값이 있다. |
@@ -253,13 +251,9 @@ erDiagram
 | position | TEXT | | 직위 |
 | phone | TEXT | | 연락처 |
 | email | TEXT | | 이메일. 안내 메일을 받을 주소이며, 비어 있으면 보낼 수 없다. |
-| auth_provider | TEXT | 필수, `LOCAL` / `SSO`, 기본 `LOCAL` | 인증 방식 |
-| external_id | TEXT | (auth_provider, external_id) UNIQUE | UWIN 사번 등 외부 시스템의 식별자. 연계 전에는 NULL |
 | must_change_password | INTEGER | 필수, 기본 1 | 다음 로그인 때 비밀번호 변경 강제 |
 | is_active | INTEGER | 필수, 기본 1 | 0이면 로그인 불가 |
 | last_login_at | TEXT | | 마지막 로그인 |
-
-`auth_provider`와 `external_id`가 UWIN·SSO 연계 지점이다. 연계 후에는 SSO로 받은 식별자를 `external_id`와 대조해 같은 `users` 행으로 로그인시키므로, 나머지 테이블은 바뀌지 않는다.
 
 #### vendors — 업체
 

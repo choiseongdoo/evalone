@@ -1,9 +1,9 @@
-/** C-01 로그인. 아이디·비밀번호 로그인, SSO 버튼 자리, 프로토타입 전용 시연 구역. */
+/** C-01 로그인. 아이디·비밀번호 로그인, 프로토타입 전용 시연 구역. */
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, demo } from '../api'
 import { useAuth } from '../app/authContext'
-import { SYSTEM_NAME } from '../app/systemName'
+import { SYSTEM_NAME, SYSTEM_SUBTITLE } from '../app/systemName'
 import { useUiScope } from '../app/useUiScope'
 import { notifyDataChanged } from '../hooks/events'
 import { Badge } from '../ui/Badge'
@@ -105,6 +105,7 @@ export default function LoginPage() {
     <div className="app-auth">
       <div className="app-auth__brand">
         <h1 className="app-auth__brand-name">{SYSTEM_NAME}</h1>
+        <p className="app-auth__brand-subtitle">{SYSTEM_SUBTITLE}</p>
       </div>
 
       <div className="app-auth__panel">
@@ -128,14 +129,6 @@ export default function LoginPage() {
               로그인
             </Button>
           </form>
-          <div className="app-auth__divider">또는</div>
-          {/* SSO 버튼 자리. 3단계 이후 UWIN·SSO를 연계하면 활성화한다(AGENTS.md 5장 8번). */}
-          <Button block disabled aria-describedby="sso-note">
-            통합 로그인(SSO)
-          </Button>
-          <p id="sso-note" className="text-sm text-muted text-center">
-            향후 UWIN·SSO 연계 예정
-          </p>
         </Card>
       </div>
 

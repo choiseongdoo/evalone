@@ -192,7 +192,7 @@ describe('저장소의 CHECK와 UNIQUE 제약', () => {
     expect(browser.storage.getItem(DB_KEY)).toBe(before)
   })
 
-  it('부서명, 사업자등록번호, 산식 이름, 서약 양식의 버전, 외부 인증 식별자는 겹칠 수 없다', async () => {
+  it('부서명, 사업자등록번호, 산식 이름, 서약 양식의 버전은 겹칠 수 없다', async () => {
     const browser = await openBrowser('IN_PROGRESS')
     const before = browser.storage.getItem(DB_KEY)
     const changes: [string, (db: Db) => void][] = [
@@ -200,7 +200,6 @@ describe('저장소의 CHECK와 UNIQUE 제약', () => {
       ['vendors', (db) => (db.vendors[0].businessNo = db.vendors[1].businessNo)],
       ['price_formula_templates', (db) => (db.priceFormulaTemplates[0].name = db.priceFormulaTemplates[1].name)],
       ['pledge_templates', (db) => db.pledgeTemplates.push({ ...db.pledgeTemplates[0], id: 99, isActive: false })],
-      ['users', (db) => db.users.slice(0, 2).forEach((row) => Object.assign(row, { authProvider: 'SSO', externalId: 'same' }))],
     ]
     for (const [table, change] of changes) {
       expect(() => mutateDb(browser.storage, change), table).toThrow(StorageRuleError)
@@ -325,7 +324,7 @@ describe('로그인과 계정', () => {
     await expectApiError(admin.createUser({ ...input, loginId: 'eval1' }), 'VALIDATION')
     await expectApiError(admin.createUser({ ...input, evaluatorType: null }), 'VALIDATION')
     const issued = await admin.createUser(input)
-    expect(issued.user).toMatchObject({ loginId: 'eval8', mustChangePassword: true, isActive: true, authProvider: 'LOCAL' })
+    expect(issued.user).toMatchObject({ loginId: 'eval8', mustChangePassword: true, isActive: true })
     expect(issued.tempPassword).toMatch(/^[A-Za-z][0-9][A-Za-z0-9]{8}$/)
     expect(JSON.stringify(browser.db().users)).not.toContain(issued.tempPassword)
 

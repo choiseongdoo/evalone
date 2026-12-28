@@ -1,6 +1,6 @@
 /**
  * 로그인 상태를 읽는 훅. 사용 예: const { user, logout } = useAuth()
- * 로그인 방식(아이디·비밀번호, 향후 UWIN·SSO)은 AuthProvider와 src/api 뒤에 있고, 화면은 이 훅만 쓴다.
+ * 로그인 방식(아이디·비밀번호)은 AuthProvider와 src/api 뒤에 있고, 화면은 이 훅만 쓴다.
  */
 import { createContext, useContext } from 'react'
 import type { SessionUser } from '../api/contract'
