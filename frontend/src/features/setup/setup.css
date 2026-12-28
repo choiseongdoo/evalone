@@ -1,0 +1,123 @@
+/* 사업 준비 화면(A-02, A-03, A-05, A-06)의 보조 스타일. 색과 간격은 tokens.css의 변수만 쓴다. */
+
+/* 검색·필터 줄 */
+.setup-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.setup-filters__search {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 28rem;
+}
+.setup-filters__status {
+  flex: 0 0 10rem;
+}
+.setup-filters__count {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+
+/* 표 안의 버튼 묶음: 줄바꿈하지 않는다 */
+.setup-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 평가 순서 칸: 번호 + 위·아래 버튼 */
+.setup-order {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.setup-order__no {
+  min-width: 1.5em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* 버튼이 잠긴 이유, 보조 설명 */
+.setup-reason {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+.setup-sub {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+.setup-sub--danger {
+  color: var(--color-danger);
+}
+
+/* 한 줄 입력 + 버튼(업체 추가, 위원 배정) */
+.setup-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.setup-inline-form__field {
+  flex: 1 1 18rem;
+  min-width: 0;
+  max-width: 32rem;
+}
+
+/* 제안서 올리기 */
+.setup-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.setup-upload__type {
+  flex: 0 0 9rem;
+}
+.setup-upload__file {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.setup-upload__visible {
+  flex: 0 0 auto;
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+}
+.setup-file-input {
+  display: block;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+.setup-file-input:disabled {
+  border-color: var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+}
+
+/* 점검 결과 아래의 개시 버튼 줄 */
+.setup-open-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* 점검 항목의 "가기"로 넘어왔을 때 대상 업체를 잠깐 강조한다 */
+.setup-highlight {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-lg);
+}

@@ -1,0 +1,95 @@
+/*
+ * 디자인 토큰. 색, 글자 크기, 간격은 여기의 CSS 변수만 쓴다.
+ * 관리자 화면은 정보량이 많은 표 중심(15px), 평가위원 화면은 큰 글씨(18px)와 큰 버튼(48px)이다.
+ * 화면군 전환은 <html data-scope="eval">로 한다(src/app/useUiScope.ts).
+ */
+:root {
+  /* 색 */
+  --color-bg: #f2f4f7;
+  --color-surface: #ffffff;
+  --color-surface-alt: #f7f8fa;
+  --color-surface-sunken: #eceff3;
+  --color-border: #d3d9e0;
+  --color-border-strong: #9aa4b1;
+  --color-text: #1a2330;
+  --color-text-muted: #56616f;
+  --color-text-inverse: #ffffff;
+
+  --color-primary: #1b4d8f;
+  --color-primary-hover: #153d73;
+  --color-primary-soft: #e5edf7;
+  --color-primary-border: #a9c0de;
+
+  --color-success: #1b6e40;
+  --color-success-soft: #e3f2e9;
+  --color-success-border: #a5d1b6;
+
+  --color-warning: #7d5200;
+  --color-warning-soft: #fcf0d4;
+  --color-warning-border: #e4c57e;
+
+  --color-danger: #a8231c;
+  --color-danger-hover: #8a1b15;
+  --color-danger-soft: #fbe9e7;
+  --color-danger-border: #e5aaa5;
+
+  --color-info: #1c5a85;
+  --color-info-soft: #e2eff7;
+  --color-info-border: #a6cbe2;
+
+  --color-neutral-soft: #e9ecf0;
+  --color-neutral-border: #c3cad3;
+
+  --color-sidebar-bg: #1c2b40;
+  --color-sidebar-text: #d5dce6;
+  --color-sidebar-active-bg: #2c4466;
+  --color-sidebar-active-text: #ffffff;
+
+  --color-focus: #0b62d6;
+  --color-overlay: rgb(16 24 36 / 0.5);
+
+  /* 글자 */
+  --font-family: 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo',
+    system-ui, sans-serif;
+  --font-family-mono: 'D2Coding', 'Consolas', 'Menlo', monospace;
+  --font-size-base: 15px;
+  --line-height: 1.55;
+
+  /* 크기와 간격(rem 기준이라 화면군의 기본 글자 크기를 따라 커진다) */
+  --control-height: 38px;
+  --control-height-sm: 30px;
+  --control-height-lg: 46px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  --shadow-sm: 0 1px 2px rgb(16 24 36 / 0.06);
+  --shadow-md: 0 4px 14px rgb(16 24 36 / 0.12);
+  --shadow-lg: 0 12px 32px rgb(16 24 36 / 0.2);
+
+  /* 배치 */
+  --sidebar-width: 232px;
+  --topbar-height: 56px;
+  --content-max: 1440px;
+  --eval-content-max: 960px;
+
+  --z-sticky: 10;
+  --z-sidebar: 40;
+  --z-modal: 100;
+  --z-toast: 200;
+}
+
+/* 평가위원 화면: 본문 18px 이상, 버튼과 선택 영역 48px 이상 (docs/03-screens.md 3.1) */
+:root[data-scope='eval'] {
+  --font-size-base: 18px;
+  --control-height: 48px;
+  --control-height-sm: 40px;
+  --control-height-lg: 56px;
+  --radius: 8px;
+}

@@ -1,0 +1,127 @@
+/*
+ * 인쇄용 스타일. 브라우저의 인쇄(PDF로 저장 포함)에 쓴다.
+ * - 메뉴, 버튼, 탭, 알림은 숨긴다. 숨길 요소에 .no-print 를, 인쇄에만 보일 요소에 .print-only 를 붙인다.
+ * - 표는 테두리를 긋고, 가로 스크롤과 첫 열 고정을 푼다.
+ */
+@page {
+  size: A4;
+  margin: 15mm 12mm;
+}
+
+@media print {
+  :root,
+  :root[data-scope='eval'] {
+    --font-size-base: 11pt;
+    --color-bg: #ffffff;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print,
+  .app-topbar,
+  .app-sidebar,
+  .app-sidebar__backdrop,
+  .app-eval__topbar,
+  .app-project__back,
+  .ui-button,
+  .ui-tabs,
+  .ui-toast-region,
+  .ui-bottom-bar,
+  .ui-modal,
+  .ui-page-header__actions,
+  .ui-page-header__back,
+  .ui-card__actions,
+  .ui-notice__actions,
+  .ui-stepper {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .app-admin__content {
+    margin-left: 0 !important;
+  }
+  .app-admin__main,
+  .app-eval__main {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .ui-card {
+    border: 0 !important;
+    box-shadow: none !important;
+    break-inside: auto;
+  }
+  .ui-card__header,
+  .ui-card__body,
+  .ui-card__footer {
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+    background: transparent !important;
+  }
+
+  .ui-table-scroll {
+    overflow: visible !important;
+    border: 0 !important;
+  }
+  .ui-table,
+  table {
+    width: 100%;
+    border-collapse: collapse !important;
+    font-size: 10pt;
+  }
+  .ui-table th,
+  .ui-table td,
+  table th,
+  table td {
+    position: static !important;
+    border: 1px solid #000000 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .ui-table thead th,
+  table thead th {
+    background: #eeeeee !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tfoot {
+    display: table-row-group;
+  }
+  tr,
+  .ui-notice {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+
+  .ui-badge {
+    border: 1px solid #000000 !important;
+    background: transparent !important;
+    color: #000000 !important;
+  }
+
+  a {
+    color: #000000 !important;
+    text-decoration: none !important;
+  }
+
+  /* 쪽을 나눌 곳에 붙인다 */
+  .print-page-break {
+    break-before: page;
+  }
+}

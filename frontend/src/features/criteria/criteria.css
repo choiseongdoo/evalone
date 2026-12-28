@@ -1,0 +1,358 @@
+/*
+ * 평가기준(A-04), 정량·가격평가(A-07), 가격 산식 보관함(A-18)과 가격 산식 편집기의 스타일.
+ * 색과 간격은 src/styles/tokens.css의 변수만 쓴다.
+ */
+
+/* --- 표 안의 입력란 --- */
+.crit-table td,
+.crit-table th {
+  vertical-align: top;
+}
+.crit-table .ui-input,
+.crit-table .ui-select {
+  width: 100%;
+  min-width: 5rem;
+}
+.crit-table .ui-input-group .ui-input {
+  min-width: 4rem;
+}
+/* 평가항목 표: 태블릿 너비에서는 칸을 찌그러뜨리지 않고 표 안에서 가로로 스크롤한다(평가 착안사항을 읽고 고칠 수 있어야 한다). */
+.crit-table--tree {
+  min-width: 58rem;
+}
+.crit-table__group > td,
+.crit-table__group > th {
+  background: var(--color-surface-alt);
+}
+.crit-table__child-name {
+  padding-left: var(--space-5) !important;
+}
+.crit-table__add > td {
+  background: var(--color-surface);
+}
+.crit-table__sum {
+  padding-top: 0.9rem !important;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.crit-table tr.is-excluded > * {
+  color: var(--color-text-muted);
+  background: var(--color-surface-alt);
+}
+.crit-table td.crit-table__trace {
+  padding: 0;
+}
+.crit-cell {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 9rem;
+}
+.crit-cell--money {
+  min-width: 13rem;
+}
+
+.crit-order {
+  display: inline-flex;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+/* --- 합계와 예시 --- */
+.crit-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  align-items: baseline;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+}
+.crit-totals dt {
+  display: inline;
+  color: var(--color-text-muted);
+}
+.crit-totals dd {
+  display: inline;
+  margin: 0 0 0 var(--space-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.crit-totals__item {
+  white-space: nowrap;
+}
+
+.crit-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+.crit-setting:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+@media (min-width: 1024px) {
+  .crit-setting {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.crit-example {
+  align-self: start;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--color-primary-border);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+.crit-example__title {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+/* --- 산식 요약문 --- */
+.crit-summary {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.crit-summary li {
+  overflow-wrap: anywhere;
+}
+.crit-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+.crit-kv dt {
+  color: var(--color-text-muted);
+}
+.crit-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.crit-kv__pair {
+  display: contents;
+}
+.crit-mono {
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+/* --- 가격 산식 편집기 --- */
+.crit-editor {
+  display: grid;
+  gap: var(--space-5);
+}
+.crit-editor__section {
+  display: grid;
+  gap: var(--space-3);
+}
+.crit-editor__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.crit-editor__heading small {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.crit-def {
+  display: grid;
+  grid-template-columns: minmax(6rem, 11rem) max-content minmax(0, 1fr) max-content;
+  gap: var(--space-2);
+  align-items: start;
+}
+.crit-def__equals {
+  line-height: var(--control-height);
+  font-weight: 700;
+}
+.crit-def .ui-input,
+.crit-branch .ui-input {
+  width: 100%;
+}
+
+.crit-branch {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) max-content;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+.crit-branch.is-target,
+.crit-def.is-target {
+  outline: 2px solid var(--color-primary-border);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+.crit-branch__no {
+  line-height: var(--control-height);
+  font-weight: 700;
+  text-align: center;
+}
+.crit-branch__lines {
+  display: grid;
+  gap: var(--space-2);
+}
+.crit-branch__line {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+.crit-branch__label {
+  line-height: var(--control-height);
+  color: var(--color-text-muted);
+}
+.crit-branch__else {
+  line-height: var(--control-height);
+  font-weight: 700;
+}
+.crit-branch__tools {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.crit-issue {
+  margin-top: var(--space-1);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.crit-issue--error {
+  color: var(--color-danger);
+}
+.crit-issue--warning {
+  color: var(--color-warning);
+}
+.crit-explain {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-family: var(--font-family-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.crit-explain__label {
+  margin-right: var(--space-2);
+  font-family: var(--font-family);
+  font-weight: 700;
+}
+
+.crit-palette {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius);
+  background: var(--color-primary-soft);
+}
+.crit-palette__row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+.crit-palette__label {
+  line-height: var(--control-height-sm);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.crit-palette__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+.crit-palette__sub {
+  margin: 0 var(--space-1) 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+.crit-palette__target {
+  font-size: 0.875rem;
+}
+
+.crit-example-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+@media (min-width: 1024px) {
+  .crit-example-inputs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.crit-defs-inline {
+  display: grid;
+  gap: 2px;
+  font-size: 0.85rem;
+  /* "이름 = 값"이 줄 중간에서 끊기지 않게 한다. 좁으면 표 안에서 가로로 스크롤한다. */
+  white-space: nowrap;
+}
+
+.crit-error-list {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+/* --- 계산 과정 --- */
+.crit-trace {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-alt);
+}
+@media (min-width: 1024px) {
+  .crit-trace {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.crit-trace h4 {
+  margin: 0 0 var(--space-1);
+  font-size: 0.9rem;
+}
+
+/* --- 보관함 목록 --- */
+.crit-template {
+  display: grid;
+  gap: var(--space-2);
+}
+.crit-template__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.crit-template__name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: 1.05rem;
+}
+.crit-picker {
+  display: grid;
+  gap: var(--space-3);
+}
+.crit-picker__item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}

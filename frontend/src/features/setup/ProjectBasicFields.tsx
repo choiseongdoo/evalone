@@ -1,0 +1,95 @@
+/**
+ * 사업 기본정보 입력란 묶음. 새 사업 등록과 A-03 기본정보가 함께 쓴다.
+ * 사용 예: <ProjectBasicFields value={form} onChange={setForm} errors={errors} status="DRAFT" />
+ */
+import type { ProjectStatus } from '../../domain/types'
+import { Field, MoneyInput, Textarea, TextInput } from '../../ui'
+import { fieldHint, isFieldLocked } from './projectForm'
+import type { ProjectFormErrors, ProjectFormField, ProjectFormValue } from './projectForm'
+
+export interface ProjectBasicFieldsProps {
+  value: ProjectFormValue
+  onChange: (value: ProjectFormValue) => void
+  errors: ProjectFormErrors
+  /** 사업 상태. 상태에 따라 잠기는 입력란이 달라진다. 새 사업이면 'DRAFT' */
+  status: ProjectStatus
+  /** 저장 중이면 true(전부 비활성) */
+  busy?: boolean
+}
+
+export function ProjectBasicFields({ value, onChange, errors, status, busy = false }: ProjectBasicFieldsProps) {
+  function set<K extends ProjectFormField>(field: K, next: ProjectFormValue[K]) {
+    onChange({ ...value, [field]: next })
+  }
+  const locked = (field: ProjectFormField) => busy || isFieldLocked(status, field)
+  /** 잠긴 입력란이면 잠긴 이유를, 아니면 평소 도움말을 보여준다. */
+  const hint = (field: ProjectFormField, normal?: string) => fieldHint(status, field, normal)
+
+  return (
+    <div className="form-grid">
+      <Field label="사업번호" required={status === 'DRAFT'} error={errors.code} hint={hint('code', '예: 2027-001. 다른 사업과 겹치지 않아야 합니다.')}>
+        <TextInput value={value.code} onChange={(v) => set('code', v)} disabled={locked('code')} maxLength={30} />
+      </Field>
+      <Field label="발주부서" hint={hint('department')}>
+        <TextInput
+          value={value.department}
+          onChange={(v) => set('department', v)}
+          disabled={locked('department')}
+          maxLength={100}
+        />
+      </Field>
+      <Field
+        className="form-grid__full"
+        label="사업명"
+        required={status === 'DRAFT'}
+        error={errors.name}
+        hint={hint('name', '평가위원 화면과 출력물에 그대로 나옵니다.')}
+      >
+        <TextInput value={value.name} onChange={(v) => set('name', v)} disabled={locked('name')} maxLength={200} />
+      </Field>
+      <Field className="form-grid__full" label="사업 개요" hint={hint('description')}>
+        <Textarea
+          value={value.description}
+          onChange={(v) => set('description', v)}
+          disabled={locked('description')}
+          rows={3}
+          maxLength={1000}
+        />
+      </Field>
+      <Field
+        label="사업예산"
+        error={errors.budgetAmount}
+        hint={hint('budgetAmount', '원 단위로 입력합니다. 가격 산식이 사업예산을 쓰면 꼭 입력해야 합니다.')}
+      >
+        <MoneyInput value={value.budgetAmount} onChange={(v) => set('budgetAmount', v)} disabled={locked('budgetAmount')} />
+      </Field>
+      <Field
+        label="추정가격"
+        error={errors.estimatedPrice}
+        hint={hint('estimatedPrice', '원 단위로 입력합니다. 가격 산식이 추정가격을 쓰면 꼭 입력해야 합니다.')}
+      >
+        <MoneyInput
+          value={value.estimatedPrice}
+          onChange={(v) => set('estimatedPrice', v)}
+          disabled={locked('estimatedPrice')}
+        />
+      </Field>
+      <Field label="평가 일시" error={errors.evalAtInput} hint={hint('evalAtInput', '한국 시간 기준입니다.')}>
+        <TextInput
+          type="datetime-local"
+          value={value.evalAtInput}
+          onChange={(v) => set('evalAtInput', v)}
+          disabled={locked('evalAtInput')}
+        />
+      </Field>
+      <Field label="평가 장소" hint={hint('evalPlace')}>
+        <TextInput
+          value={value.evalPlace}
+          onChange={(v) => set('evalPlace', v)}
+          disabled={locked('evalPlace')}
+          maxLength={100}
+        />
+      </Field>
+    </div>
+  )
+}

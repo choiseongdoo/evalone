@@ -1,0 +1,299 @@
+/*
+ * masters 묶음(A-11 출력, A-12 ~ A-17)의 보조 스타일.
+ * 색과 간격은 src/styles/tokens.css의 변수를 쓴다.
+ */
+
+/* ------------------------------------------------------------ 출력물(문서) */
+.masters-doc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  color: #000000;
+}
+.masters-doc__page {
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+.masters-doc__header {
+  margin-bottom: var(--space-4);
+  text-align: center;
+}
+.masters-doc__title {
+  font-size: 1.45rem;
+  letter-spacing: 0.08em;
+}
+.masters-doc__unconfirmed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  color: var(--color-danger);
+  font-size: 0.9rem;
+  text-align: left;
+}
+.masters-doc__stamp {
+  padding: 0.1rem 0.6rem;
+  border: 2px solid var(--color-danger);
+  border-radius: var(--radius);
+  font-size: 1rem;
+  letter-spacing: 0.15em;
+  white-space: nowrap;
+}
+.masters-doc__heading {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: 1.05rem;
+}
+.masters-doc__paragraph {
+  margin: var(--space-2) 0;
+  white-space: pre-wrap;
+}
+.masters-doc__list {
+  margin: var(--space-2) 0 var(--space-3);
+}
+.masters-doc__table-wrap {
+  max-width: 100%;
+  margin: var(--space-2) 0 var(--space-4);
+  overflow-x: auto;
+}
+.masters-doc__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.masters-doc__table caption {
+  padding-bottom: var(--space-1);
+  font-weight: 700;
+  text-align: left;
+  caption-side: top;
+}
+.masters-doc__table th,
+.masters-doc__table td {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #333333;
+  text-align: left;
+  vertical-align: middle;
+  white-space: pre-wrap;
+}
+.masters-doc__table thead th {
+  background: #eeeeee;
+  text-align: center;
+  white-space: normal;
+}
+.masters-doc__table--kv {
+  margin: var(--space-2) 0 var(--space-3);
+}
+.masters-doc__table--kv th {
+  width: 9.5em;
+  background: #eeeeee;
+  white-space: nowrap;
+}
+.masters-doc__cell--right {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap !important;
+}
+.masters-doc__cell--center {
+  text-align: center !important;
+}
+.masters-doc__cell--wide {
+  min-width: 11em;
+}
+.masters-doc__cell--nowrap {
+  /* 줄을 바꾸지 않되 글에 든 줄바꿈은 살린다 */
+  white-space: pre !important;
+}
+.masters-doc__row--bold > td {
+  background: #f6f6f6;
+  font-weight: 700;
+}
+.masters-doc__notes {
+  margin-top: var(--space-1);
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+}
+.masters-doc__footer {
+  margin-top: var(--space-5);
+  color: #444444;
+  font-size: 0.85rem;
+  text-align: right;
+}
+
+/* ------------------------------------------------------------ 인쇄용 화면 */
+.masters-print {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-sunken);
+}
+.masters-print__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+.masters-print__bar-text {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-text-muted);
+}
+.masters-print__bar-text strong {
+  color: var(--color-text);
+}
+.masters-print__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-4);
+  overflow: auto;
+}
+.masters-print__paper {
+  /* A4 너비에 가깝게 보여준다 */
+  max-width: 210mm;
+  margin: 0 auto;
+}
+/* 인쇄용 화면이 떠 있는 동안 뒤 화면이 따라 스크롤되지 않게 한다 */
+html.masters-print-open,
+html.masters-print-open body {
+  overflow: hidden;
+}
+
+@media print {
+  /* 인쇄용 화면이 떠 있으면 출력물만 찍는다 */
+  html.masters-print-open,
+  html.masters-print-open body {
+    overflow: visible !important;
+  }
+  html.masters-print-open #root {
+    display: none !important;
+  }
+  .masters-print {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+  }
+  .masters-print__scroll {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  .masters-print__paper {
+    max-width: none !important;
+  }
+  .masters-doc {
+    display: block;
+  }
+  .masters-doc__page {
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .masters-doc__table-wrap {
+    overflow: visible !important;
+  }
+  .masters-doc__table {
+    font-size: 8.5pt;
+  }
+  .masters-doc__table th,
+  .masters-doc__table td {
+    padding: 3px 4px;
+  }
+  .masters-doc__cell--wide {
+    min-width: 0;
+  }
+  /* 소제목만 쪽 끝에 남지 않게 한다 */
+  .masters-doc__heading,
+  .masters-doc__paragraph.text-bold {
+    break-after: avoid;
+  }
+  .masters-doc__unconfirmed {
+    color: #000000 !important;
+  }
+  .masters-doc__stamp {
+    border-color: #000000 !important;
+  }
+}
+
+/* ------------------------------------------------------------ 임시 비밀번호 */
+.masters-secret {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+}
+.masters-secret dt {
+  color: var(--color-text-muted);
+}
+.masters-secret dd {
+  margin: 0;
+  font-family: var(--font-family-mono);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* ------------------------------------------------------------ 서약서 문안, 기록 상세 */
+.masters-pre {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.masters-pre--scroll {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.masters-pre--mono {
+  font-family: var(--font-family-mono);
+  font-size: 0.85rem;
+}
+.masters-filter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+/* 표 안의 버튼 묶음: 줄을 바꾸지 않는다(좁으면 표가 가로로 스크롤된다) */
+.masters-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* 기록 표의 긴 내용: 칸이 끝없이 넓어지지 않게 정해진 폭 안에서 줄을 바꾼다 */
+.masters-clip {
+  display: inline-block;
+  width: 22rem;
+  max-width: 40vw;
+  overflow-wrap: anywhere;
+}
+.masters-project-name {
+  display: inline-block;
+  min-width: 11rem;
+}
+.masters-reason {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}

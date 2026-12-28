@@ -1,0 +1,292 @@
+/*
+ * results 묶음(A-01, A-08, A-09, A-10, A-15) 전용 스타일. 클래스 이름은 results- 로 시작한다.
+ * 색과 간격은 src/styles/tokens.css의 변수만 쓴다.
+ */
+
+/* ------------------------------------------------------------------ 제출 현황 막대 */
+.results-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 10rem;
+}
+.results-bar__label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 0.9rem;
+}
+.results-bar__track {
+  height: 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+.results-bar__fill {
+  height: 100%;
+  background: var(--color-primary);
+}
+.results-bar__fill--done {
+  background: var(--color-success);
+}
+
+/* ------------------------------------------------------------------ 대시보드 */
+.results-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-3);
+}
+.results-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: inherit;
+  text-decoration: none;
+}
+a.results-tile:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+}
+.results-tile__label {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+.results-tile__value {
+  font-size: 1.6rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.results-tile__value--warning {
+  color: var(--color-warning);
+}
+.results-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: var(--space-4);
+}
+.results-project-card__name {
+  font-weight: 700;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.results-project-card__name:hover {
+  text-decoration: underline;
+}
+.results-log-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.results-log-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.results-log-list li:last-child {
+  border-bottom: 0;
+}
+.results-log-list__time {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ 진행현황 */
+.results-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.results-progress-head__count {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+/* 고정된 첫 열까지 색이 칠해지도록 칸마다 배경을 준다 */
+.ui-table tbody tr.results-row--conflict > * {
+  background: var(--color-danger-soft);
+}
+.ui-table tbody tr.results-row--excluded > * {
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+}
+.results-cell-sub {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  white-space: normal;
+}
+.results-cell-sub.nowrap {
+  white-space: nowrap;
+}
+.results-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+.results-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ------------------------------------------------------------------ 집계·순위 */
+/* 표의 칸 안에 두는 누를 수 있는 점수 */
+.results-cell-button {
+  display: inline-block;
+  min-width: 3rem;
+  padding: 0.15rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.results-cell-button:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+}
+.results-trimmed {
+  color: var(--color-text-muted);
+}
+.results-trimmed .results-cell-button {
+  color: var(--color-text-muted);
+}
+.results-trimmed__mark {
+  display: inline-block;
+  width: 2.4em;
+  margin-left: 0.2rem;
+  font-size: 0.75rem;
+  text-align: left;
+}
+.ui-table th.results-col-strong,
+.ui-table td.results-col-strong {
+  background: var(--color-surface-alt);
+  font-weight: 700;
+}
+.ui-table thead th.results-col-strong {
+  background: var(--color-surface-sunken);
+}
+.results-rank {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.results-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+.results-meta > div {
+  display: flex;
+  gap: var(--space-2);
+}
+.results-meta dt {
+  color: var(--color-text-muted);
+}
+.results-meta dd {
+  margin: 0;
+  font-weight: 600;
+}
+.results-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+.results-details[open] > summary {
+  margin-bottom: var(--space-3);
+}
+.results-confirm-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: 36rem;
+}
+.results-confirm-action ul {
+  text-align: left;
+}
+.results-adjust-note {
+  min-width: 14rem;
+}
+.results-negotiation-note {
+  min-width: 12rem;
+}
+
+/* ------------------------------------------------------------------ 평가표, 변경 전후 */
+.ui-table tbody tr.results-sheet__group > * {
+  background: var(--color-surface-sunken);
+  font-weight: 700;
+}
+.results-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.results-reason {
+  min-width: 14rem;
+  max-width: 28rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.results-changed {
+  font-weight: 700;
+}
+.results-request-block {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.results-request-block:first-child {
+  padding-top: 0;
+}
+.results-request-block:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.results-formula-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+@media (min-width: 1024px) {
+  .results-formula-compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.results-formula-box {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+}
+.results-formula-box__title {
+  margin-bottom: var(--space-1);
+  font-weight: 700;
+}
+.results-formula-box ul {
+  font-size: 0.9rem;
+}
+
+@media print {
+  .results-cell-button {
+    color: inherit;
+    text-decoration: none;
+  }
+}

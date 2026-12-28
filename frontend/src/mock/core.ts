@@ -1,0 +1,911 @@
+/**
+ * mock API의 공통 부분: 실행 환경(저장소, 세션, 시각), 로그인 확인과 권한 검사,
+ * 기록 남기기, 여러 API가 함께 쓰는 조회·점검·집계 함수.
+ *
+ * 이 구현은 3단계의 서버 역할을 대신한다. 권한과 업무 규칙(AGENTS.md 5장)을 모두 여기서 검사한다.
+ */
+import { ApiError } from '../api/contract'
+import type {
+  ApiErrorCode,
+  ChangeRequestView,
+  CheckItem,
+  CriteriaBundle,
+  EvaluationSheet,
+  EvaluatorStep,
+  MyProjectView,
+  PledgeState,
+  ProjectEvaluatorView,
+  ProjectSummary,
+  ProjectVendorView,
+  SessionUser,
+} from '../api/contract'
+import { computePriceScores, validatePriceFormula } from '../domain/priceFormula'
+import type { PriceResult } from '../domain/priceFormula'
+import { aggregate, criteriaTotals, leafCriteria, roundScore } from '../domain/scoring'
+import type {
+  AggregateResult,
+  AuditAction,
+  ChangeRequest,
+  Criterion,
+  Evaluation,
+  GradeLevel,
+  Id,
+  IsoDateTime,
+  PriceFormula,
+  Project,
+  ProjectEvaluator,
+  ProjectSettings,
+  ProjectVendor,
+  ResultItem,
+  ResultVersion,
+  Score,
+  User,
+} from '../domain/types'
+import type { FileStore } from './files'
+import { SESSION_KEY, loadDb, mutateDb } from './store'
+import type { Db, KeyValueStore, UserRow } from './store'
+
+// ---------------------------------------------------------------------------
+// 실행 환경
+// ---------------------------------------------------------------------------
+
+export interface Ctx {
+  storage: KeyValueStore
+  session: KeyValueStore
+  files: FileStore
+  now(): Date
+  /** 현재 시각(UTC ISO 8601) */
+  iso(): IsoDateTime
+  /** 저장된 자료를 다시 읽는다. */
+  read(): Db
+  /** 읽기, 고치기, 저장소 규칙 검사, 저장을 한 번에 한다. */
+  write<T>(fn: (db: Db) => T, options?: { silent?: boolean }): T
+  /** 파일을 새 창에서 열 수 있는 주소로 바꾼다. */
+  toUrl(blob: Blob): Promise<string>
+  userAgent: string | null
+}
+
+export function createCtx(parts: {
+  storage: KeyValueStore
+  session: KeyValueStore
+  files: FileStore
+  now: () => Date
+  toUrl: (blob: Blob) => Promise<string>
+}): Ctx {
+  return {
+    ...parts,
+    iso: () => parts.now().toISOString(),
+    read: () => loadDb(parts.storage),
+    write: (fn, options) => mutateDb(parts.storage, fn, options),
+    userAgent: typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 작은 도구
+// ---------------------------------------------------------------------------
+
+export function fail(code: ApiErrorCode, message: string, details: CheckItem[] = []): never {
+  throw new ApiError(code, message, details)
+}
+
+export function isBlank(text: string | null | undefined): boolean {
+  return text === null || text === undefined || String(text).trim() === ''
+}
+
+/** 앞뒤 공백을 떼고, 비어 있으면 null */
+export function clean(text: string | null | undefined): string | null {
+  if (text === null || text === undefined) return null
+  const trimmed = String(text).trim()
+  return trimmed === '' ? null : trimmed
+}
+
+export function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+/** 소수 자릿수(문자열 표기 기준). 1e-7 같은 지수 표기는 자릿수가 많은 것으로 본다. */
+export function decimalsOf(value: number): number {
+  const text = String(value)
+  if (text.includes('e') || text.includes('E')) return 99
+  const dot = text.indexOf('.')
+  return dot < 0 ? 0 : text.length - dot - 1
+}
+
+export function formatWon(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+/** 1원 이상의 정수 금액인지 */
+export function isMoney(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+// ---------------------------------------------------------------------------
+// 로그인 세션과 권한
+// ---------------------------------------------------------------------------
+
+interface SessionData {
+  userId: Id
+  loginId: string
+}
+
+export function setSession(ctx: Ctx, user: UserRow | null): void {
+  if (user === null) {
+    ctx.session.removeItem(SESSION_KEY)
+    return
+  }
+  const data: SessionData = { userId: user.id, loginId: user.loginId }
+  ctx.session.setItem(SESSION_KEY, JSON.stringify(data))
+}
+
+/** 이 탭에 로그인한 사용자. 로그인하지 않았거나 계정이 정지·삭제되었으면 null */
+export function currentUser(ctx: Ctx, db: Db): UserRow | null {
+  const raw = ctx.session.getItem(SESSION_KEY)
+  if (raw === null) return null
+  let data: Partial<SessionData> | null
+  try {
+    data = JSON.parse(raw) as Partial<SessionData> | null
+  } catch {
+    return null
+  }
+  if (data === null || typeof data !== 'object') return null
+  const user = db.users.find((row) => row.id === data.userId && row.loginId === data.loginId)
+  if (user === undefined || !user.isActive) return null
+  return user
+}
+
+/** 로그인해야 쓸 수 있는 기능의 첫머리에서 부른다. 임시 비밀번호 상태면 비밀번호부터 바꿔야 한다. */
+export function requireUser(ctx: Ctx, db: Db, options: { allowMustChange?: boolean } = {}): UserRow {
+  const user = currentUser(ctx, db)
+  if (user === null) fail('UNAUTHENTICATED', '로그인이 필요합니다. 다시 로그인해 주세요.')
+  if (user.mustChangePassword && !options.allowMustChange) {
+    fail('FORBIDDEN', '비밀번호를 먼저 바꿔야 합니다. 비밀번호 변경 화면에서 새 비밀번호를 정해 주세요.')
+  }
+  return user
+}
+
+export function requireAdmin(ctx: Ctx, db: Db): UserRow {
+  const user = requireUser(ctx, db)
+  if (user.role !== 'ADMIN') fail('FORBIDDEN', '관리자만 쓸 수 있는 기능입니다.')
+  return user
+}
+
+export function requireEvaluator(ctx: Ctx, db: Db): UserRow {
+  const user = requireUser(ctx, db)
+  if (user.role !== 'EVALUATOR') fail('FORBIDDEN', '평가위원만 쓸 수 있는 기능입니다.')
+  return user
+}
+
+export function toUser(row: UserRow): User {
+  const { passwordHash: _hash, passwordSalt: _salt, ...user } = row
+  return user
+}
+
+export function toSessionUser(row: UserRow): SessionUser {
+  return {
+    id: row.id,
+    loginId: row.loginId,
+    name: row.name,
+    role: row.role,
+    evaluatorType: row.evaluatorType,
+    mustChangePassword: row.mustChangePassword,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 접속·변경 기록
+// ---------------------------------------------------------------------------
+
+export interface AuditExtra {
+  projectId?: Id | null
+  entityType?: string | null
+  entityId?: Id | null
+  before?: unknown
+  after?: unknown
+  /** 로그인 실패처럼 행위자를 알 수 없을 때 입력한 아이디 */
+  actorName?: string | null
+}
+
+/**
+ * 기록 한 건을 덧붙인다(docs/02-process.md 2.7).
+ * 프로토타입은 브라우저 안에서 돌아 접속 IP를 알 수 없으므로 ipAddress는 null이다.
+ */
+export function audit(ctx: Ctx, db: Db, actor: UserRow | null, action: AuditAction, extra: AuditExtra = {}): void {
+  const id = (db.seq.auditLogs ?? 0) + 1
+  db.seq.auditLogs = id
+  db.auditLogs.push({
+    id,
+    actorId: actor?.id ?? null,
+    actorName: actor?.name ?? extra.actorName ?? null,
+    action,
+    projectId: extra.projectId ?? null,
+    entityType: extra.entityType ?? null,
+    entityId: extra.entityId ?? null,
+    before: extra.before === undefined ? null : clone(extra.before),
+    after: extra.after === undefined ? null : clone(extra.after),
+    ipAddress: null,
+    userAgent: ctx.userAgent,
+    createdAt: ctx.iso(),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 행 찾기
+// ---------------------------------------------------------------------------
+
+export function findProject(db: Db, projectId: Id): Project {
+  const project = db.projects.find((row) => row.id === projectId)
+  if (project === undefined) fail('NOT_FOUND', '사업을 찾을 수 없습니다.')
+  return project
+}
+
+export function findProjectVendor(db: Db, projectVendorId: Id): ProjectVendor {
+  const row = db.projectVendors.find((item) => item.id === projectVendorId)
+  if (row === undefined) fail('NOT_FOUND', '참가업체를 찾을 수 없습니다.')
+  return row
+}
+
+export function findProjectEvaluator(db: Db, projectEvaluatorId: Id): ProjectEvaluator {
+  const row = db.projectEvaluators.find((item) => item.id === projectEvaluatorId)
+  if (row === undefined) fail('NOT_FOUND', '배정된 평가위원을 찾을 수 없습니다.')
+  return row
+}
+
+export function userName(db: Db, userId: Id | null): string {
+  if (userId === null) return ''
+  return db.users.find((row) => row.id === userId)?.name ?? '(알 수 없음)'
+}
+
+export function vendorNameOf(db: Db, projectVendor: ProjectVendor): string {
+  return db.vendors.find((row) => row.id === projectVendor.vendorId)?.name ?? '(알 수 없음)'
+}
+
+export function projectCriteria(db: Db, projectId: Id): Criterion[] {
+  return db.criteria.filter((row) => row.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+}
+
+export function projectGradeLevels(db: Db, projectId: Id): GradeLevel[] {
+  return db.gradeLevels.filter((row) => row.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+}
+
+export function projectVendorsOf(db: Db, projectId: Id): ProjectVendor[] {
+  return db.projectVendors.filter((row) => row.projectId === projectId).sort((a, b) => a.orderNo - b.orderNo || a.id - b.id)
+}
+
+export function activeVendors(db: Db, projectId: Id): ProjectVendor[] {
+  return projectVendorsOf(db, projectId).filter((row) => row.status === 'ACTIVE')
+}
+
+export function projectEvaluatorsOf(db: Db, projectId: Id): ProjectEvaluator[] {
+  return db.projectEvaluators.filter((row) => row.projectId === projectId).sort((a, b) => a.id - b.id)
+}
+
+export function activeEvaluators(db: Db, projectId: Id): ProjectEvaluator[] {
+  return projectEvaluatorsOf(db, projectId).filter((row) => row.status === 'ACTIVE')
+}
+
+/** 정성(QUAL) 최하위 항목 */
+export function qualLeavesOf(db: Db, projectId: Id): Criterion[] {
+  return leafCriteria(projectCriteria(db, projectId)).filter((row) => row.evalType === 'QUAL')
+}
+
+export function leavesOfType(db: Db, projectId: Id, evalType: Criterion['evalType']): Criterion[] {
+  return leafCriteria(projectCriteria(db, projectId)).filter((row) => row.evalType === evalType)
+}
+
+export function settingsOf(project: Project): ProjectSettings {
+  return {
+    totalScore: project.totalScore,
+    scoringMethod: project.scoringMethod,
+    commentRequired: project.commentRequired,
+    trimMode: project.trimMode,
+    decimalPlaces: project.decimalPlaces,
+    roundingMode: project.roundingMode,
+    tieBreakRule: project.tieBreakRule,
+    negotiationThresholdRate: project.negotiationThresholdRate,
+    priceFormula: project.priceFormula,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 서약, 평가 진행 상태
+// ---------------------------------------------------------------------------
+
+export function validPledges(db: Db, projectEvaluatorId: Id) {
+  return db.pledges.filter((row) => row.projectEvaluatorId === projectEvaluatorId && row.voidedAt === null)
+}
+
+export function pledgeStateOf(db: Db, projectEvaluatorId: Id): PledgeState {
+  const pledges = validPledges(db, projectEvaluatorId)
+  if (pledges.some((row) => row.pledgeType === 'CONFLICT' && row.hasConflict === true)) return 'CONFLICT'
+  const hasSecurity = pledges.some((row) => row.pledgeType === 'SECURITY')
+  const hasConflict = pledges.some((row) => row.pledgeType === 'CONFLICT')
+  if (hasSecurity && hasConflict) return 'DONE'
+  return hasSecurity || hasConflict ? 'PARTIAL' : 'NONE'
+}
+
+export function findEvaluation(db: Db, projectEvaluatorId: Id, projectVendorId: Id): Evaluation | undefined {
+  return db.evaluations.find(
+    (row) => row.projectEvaluatorId === projectEvaluatorId && row.projectVendorId === projectVendorId,
+  )
+}
+
+export function scoresOf(db: Db, evaluationId: Id): Score[] {
+  return db.scores.filter((row) => row.evaluationId === evaluationId)
+}
+
+/** 입력한 정성 항목 수 */
+export function filledCount(db: Db, evaluation: Evaluation | undefined, qualLeaves: Criterion[]): number {
+  if (evaluation === undefined) return 0
+  const ids = new Set(scoresOf(db, evaluation.id).map((row) => row.criterionId))
+  return qualLeaves.filter((leaf) => ids.has(leaf.id)).length
+}
+
+/** 위원이 제외되지 않은 모든 업체의 평가를 최종제출했는지(재평가 중이면 false) */
+export function hasSubmittedAll(db: Db, projectEvaluator: ProjectEvaluator, vendors: ProjectVendor[]): boolean {
+  return (
+    vendors.length > 0 &&
+    vendors.every((vendor) => findEvaluation(db, projectEvaluator.id, vendor.id)?.status === 'SUBMITTED')
+  )
+}
+
+export function evaluatorStep(db: Db, project: Project, projectEvaluator: ProjectEvaluator): EvaluatorStep {
+  if (projectEvaluator.status === 'EXCLUDED') return 'EXCLUDED'
+  const pledgeState = pledgeStateOf(db, projectEvaluator.id)
+  if (pledgeState === 'CONFLICT') return 'CONFLICT_HOLD'
+  if (pledgeState !== 'DONE') return 'PLEDGE'
+  const vendors = activeVendors(db, project.id)
+  const evaluations = vendors.map((vendor) => findEvaluation(db, projectEvaluator.id, vendor.id))
+  if (evaluations.some((row) => row?.status === 'REOPENED')) return 'REEVALUATE'
+  if (vendors.length > 0 && evaluations.every((row) => row?.status === 'SUBMITTED')) return 'DONE'
+  const leaves = qualLeavesOf(db, project.id)
+  const complete =
+    vendors.length > 0 && evaluations.every((row) => row !== undefined && filledCount(db, row, leaves) === leaves.length)
+  return complete ? 'REVIEW' : 'EVALUATE'
+}
+
+// ---------------------------------------------------------------------------
+// 관리자 화면의 조회 묶음
+// ---------------------------------------------------------------------------
+
+export function projectSummary(db: Db, project: Project): ProjectSummary {
+  const vendors = activeVendors(db, project.id)
+  const evaluators = activeEvaluators(db, project.id)
+  const evaluationIds = projectEvaluationIds(db, project.id)
+  return {
+    project: clone(project),
+    vendorCount: vendors.length,
+    evaluatorCount: evaluators.length,
+    submittedCount: evaluators.filter((row) => hasSubmittedAll(db, row, vendors)).length,
+    pendingRequestCount: db.changeRequests.filter(
+      (row) => row.status === 'REQUESTED' && evaluationIds.has(row.evaluationId),
+    ).length,
+  }
+}
+
+/** 사업에 속한 평가표의 id */
+export function projectEvaluationIds(db: Db, projectId: Id): Set<Id> {
+  const evaluatorIds = new Set(projectEvaluatorsOf(db, projectId).map((row) => row.id))
+  return new Set(db.evaluations.filter((row) => evaluatorIds.has(row.projectEvaluatorId)).map((row) => row.id))
+}
+
+export function criteriaBundle(db: Db, project: Project): CriteriaBundle {
+  const criteria = projectCriteria(db, project.id)
+  return {
+    project: clone(project),
+    criteria: clone(criteria),
+    gradeLevels: clone(projectGradeLevels(db, project.id)),
+    totals: criteriaTotals(criteria),
+  }
+}
+
+export function projectVendorView(db: Db, projectVendor: ProjectVendor): ProjectVendorView {
+  const vendor = db.vendors.find((row) => row.id === projectVendor.vendorId)
+  if (vendor === undefined) fail('NOT_FOUND', '업체를 찾을 수 없습니다.')
+  return {
+    projectVendor: clone(projectVendor),
+    vendor: clone(vendor),
+    proposals: clone(db.proposals.filter((row) => row.projectVendorId === projectVendor.id).sort((a, b) => a.id - b.id)),
+  }
+}
+
+export function projectEvaluatorView(db: Db, projectEvaluator: ProjectEvaluator): ProjectEvaluatorView {
+  const user = db.users.find((row) => row.id === projectEvaluator.userId)
+  if (user === undefined) fail('NOT_FOUND', '평가위원 계정을 찾을 수 없습니다.')
+  return {
+    projectEvaluator: clone(projectEvaluator),
+    user: clone(toUser(user)),
+    pledgeState: pledgeStateOf(db, projectEvaluator.id),
+    pledges: clone(validPledges(db, projectEvaluator.id)),
+  }
+}
+
+export function changeRequestView(db: Db, request: ChangeRequest): ChangeRequestView {
+  const evaluation = db.evaluations.find((row) => row.id === request.evaluationId)
+  const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
+  const projectVendor = db.projectVendors.find((row) => row.id === evaluation?.projectVendorId)
+  const project = db.projects.find((row) => row.id === projectEvaluator?.projectId)
+  if (!evaluation || !projectEvaluator || !projectVendor || !project) fail('NOT_FOUND', '변경 요청의 대상 평가를 찾을 수 없습니다.')
+  return {
+    request: clone(request),
+    projectId: project.id,
+    projectName: project.name,
+    projectStatus: project.status,
+    evaluatorName: userName(db, projectEvaluator.userId),
+    vendorName: vendorNameOf(db, projectVendor),
+    requestedByName: userName(db, request.requestedBy),
+    reviewedByName: request.reviewedBy === null ? null : userName(db, request.reviewedBy),
+    changes: db.scoreChanges
+      .filter((row) => row.changeRequestId === request.id)
+      .map((row) => ({
+        ...clone(row),
+        criterionName: row.criterionId === null ? null : (db.criteria.find((item) => item.id === row.criterionId)?.name ?? null),
+      })),
+  }
+}
+
+/** 제출된 평가표 한 장(관리자용) */
+export function evaluationSheet(db: Db, evaluation: Evaluation): EvaluationSheet {
+  const projectEvaluator = findProjectEvaluator(db, evaluation.projectEvaluatorId)
+  const projectVendor = findProjectVendor(db, evaluation.projectVendorId)
+  const project = findProject(db, projectEvaluator.projectId)
+  const user = db.users.find((row) => row.id === projectEvaluator.userId)
+  const criteria = projectCriteria(db, project.id).filter((row) => row.evalType === 'QUAL')
+  const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
+  const scores = scoresOf(db, evaluation.id).filter((row) => leafIds.has(row.criterionId))
+  return {
+    project: clone(project),
+    evaluation: clone(evaluation),
+    evaluatorName: user?.name ?? '(알 수 없음)',
+    evaluatorAffiliation: user?.affiliation ?? null,
+    vendorName: vendorNameOf(db, projectVendor),
+    criteria: clone(criteria),
+    gradeLevels: clone(projectGradeLevels(db, project.id)),
+    scores: clone(scores),
+    total: sumScores(scores.map((row) => row.score)),
+    qualMax: criteriaTotals(criteria).qual,
+  }
+}
+
+/** 부동소수 오차 없이 점수를 더한다(소수 6자리에서 정리). */
+export function sumScores(values: number[]): number {
+  return roundScore(
+    values.reduce((sum, value) => sum + value, 0),
+    6,
+    'ROUND',
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 집계와 가격점수
+// ---------------------------------------------------------------------------
+
+/** 제외되지 않은 위원이 제출한 평가로 지금 집계한다. 결과는 저장하지 않는다(docs/04-erd.md 4.6). */
+export function computeAggregate(db: Db, project: Project): AggregateResult {
+  const vendors = activeVendors(db, project.id)
+  const vendorIds = new Set(vendors.map((row) => row.id))
+  const evaluators = new Map(activeEvaluators(db, project.id).map((row) => [row.id, row]))
+  const sheets = db.evaluations
+    .filter((row) => row.status === 'SUBMITTED' && evaluators.has(row.projectEvaluatorId) && vendorIds.has(row.projectVendorId))
+    .sort((a, b) => a.projectEvaluatorId - b.projectEvaluatorId || a.projectVendorId - b.projectVendorId)
+    .map((row) => ({
+      projectEvaluatorId: row.projectEvaluatorId,
+      evaluatorName: userName(db, evaluators.get(row.projectEvaluatorId)?.userId ?? null),
+      projectVendorId: row.projectVendorId,
+      scores: scoresOf(db, row.id).map((score) => ({ criterionId: score.criterionId, score: score.score })),
+    }))
+  return aggregate({
+    settings: settingsOf(project),
+    estimatedPrice: project.estimatedPrice,
+    budgetAmount: project.budgetAmount,
+    criteria: projectCriteria(db, project.id),
+    gradeLevels: projectGradeLevels(db, project.id),
+    vendors: vendors.map((row) => ({
+      projectVendorId: row.id,
+      vendorId: row.vendorId,
+      vendorName: vendorNameOf(db, row),
+      orderNo: row.orderNo,
+      bidPrice: row.bidPrice,
+      manualPriceScore: row.manualPriceScore,
+    })),
+    sheets,
+    quantScores: db.quantScores
+      .filter((row) => vendorIds.has(row.projectVendorId))
+      .map((row) => ({ projectVendorId: row.projectVendorId, criterionId: row.criterionId, score: row.score })),
+  })
+}
+
+/** 확정 버전에 저장해 둔 값으로 집계 결과를 다시 만든다. 다시 계산하지 않는다. */
+export function aggregateOfVersion(db: Db, version: ResultVersion, items: ResultItem[]): AggregateResult {
+  const extra = db.resultExtras.find((row) => row.resultVersionId === version.id)
+  const totals = criteriaTotals(version.settingsSnapshot.criteria)
+  return {
+    vendors: clone(items.map((item) => item.detail).sort((a, b) => a.orderNo - b.orderNo)),
+    evaluatorCount: version.evaluatorCount,
+    qualMax: extra?.qualMax ?? totals.qual,
+    quantMax: extra?.quantMax ?? totals.quant,
+    techMax: extra?.techMax ?? sumScores([totals.qual, totals.quant]),
+    priceMax: extra?.priceMax ?? totals.price,
+    trimApplied: extra?.trimApplied ?? false,
+    notices: clone(extra?.notices ?? []),
+  }
+}
+
+export function confirmedVersionOf(db: Db, projectId: Id): { version: ResultVersion; items: ResultItem[] } | null {
+  const version = db.resultVersions.find((row) => row.projectId === projectId && row.status === 'CONFIRMED')
+  if (version === undefined) return null
+  return { version, items: resultItemsOf(db, version.id) }
+}
+
+export function resultItemsOf(db: Db, resultVersionId: Id): ResultItem[] {
+  return db.resultItems.filter((row) => row.resultVersionId === resultVersionId).sort((a, b) => a.rank - b.rank || a.id - b.id)
+}
+
+/**
+ * 산식 하나로 유효 업체의 가격점수를 계산한다(FORMULA 방식만).
+ * 범위 밖이어서 계산 불가인 경우에도 어디까지 계산됐는지 보이도록 계산 과정을 그대로 돌려준다.
+ */
+export function priceResults(db: Db, project: Project, formula: PriceFormula): PriceResult[] {
+  const priceMax = criteriaTotals(projectCriteria(db, project.id)).price
+  return computePriceScores(formula, {
+    maxScore: priceMax,
+    estimatedPrice: project.estimatedPrice,
+    budgetAmount: project.budgetAmount,
+    bids: activeVendors(db, project.id).map((row) => ({ key: row.id, label: vendorNameOf(db, row), bidPrice: row.bidPrice })),
+    decimalPlaces: project.decimalPlaces,
+    roundingMode: project.roundingMode,
+  })
+}
+
+/** 산식이 추정가격·사업예산을 쓰는데 그 값이 비어 있는지 알아낸다. */
+export function missingPriceInputs(db: Db, project: Project, formula: PriceFormula): string[] {
+  if (formula.mode !== 'FORMULA') return []
+  const priceMax = criteriaTotals(projectCriteria(db, project.id)).price
+  // 값이 있을 때와 없을 때의 결과가 달라지면 산식이 그 값을 쓰는 것이다.
+  const probe = (estimatedPrice: number | null, budgetAmount: number | null): string | null =>
+    computePriceScores(formula, {
+      maxScore: priceMax,
+      estimatedPrice,
+      budgetAmount,
+      bids: [{ key: 0, label: '점검', bidPrice: 100_000_000 }],
+      decimalPlaces: project.decimalPlaces,
+      roundingMode: project.roundingMode,
+    })[0]?.error ?? null
+  const base = probe(project.estimatedPrice, project.budgetAmount)
+  const missing: string[] = []
+  if (!isMoney(project.estimatedPrice) && probe(100_000_000, project.budgetAmount) !== base) missing.push('추정가격')
+  if (!isMoney(project.budgetAmount) && probe(project.estimatedPrice, 100_000_000) !== base) missing.push('사업예산')
+  return missing
+}
+
+// ---------------------------------------------------------------------------
+// 점검
+// ---------------------------------------------------------------------------
+
+function check(key: string, ok: boolean, okMessage: string, failMessage: string, target?: CheckItem['target']): CheckItem {
+  return ok ? { key, ok, message: okMessage } : { key, ok, message: failMessage, ...(target ? { target } : {}) }
+}
+
+/** 개시 전 점검(docs/02-process.md 2.2 가, docs/05-price-formula.md 5.6) */
+export function openChecks(db: Db, project: Project): CheckItem[] {
+  const items: CheckItem[] = []
+  const criteria = projectCriteria(db, project.id)
+  const leaves = leafCriteria(criteria)
+  const totals = criteriaTotals(criteria)
+  const vendors = activeVendors(db, project.id)
+  const evaluators = activeEvaluators(db, project.id)
+
+  items.push(
+    check(
+      'criteria-total',
+      leaves.length > 0 && totals.all === project.totalScore,
+      `최하위 평가항목의 배점 합계가 사업 총점 ${project.totalScore}점과 같습니다.`,
+      `최하위 평가항목의 배점 합계(${totals.all}점)가 사업 총점(${project.totalScore}점)과 다릅니다. 평가기준에서 배점을 맞추세요.`,
+      { tab: 'criteria' },
+    ),
+  )
+  items.push(
+    check(
+      'qual-criteria',
+      leaves.some((row) => row.evalType === 'QUAL'),
+      '정성평가 항목이 있습니다.',
+      '정성평가 항목이 없습니다. 평가기준에서 정성평가 항목을 1개 이상 등록하세요.',
+      { tab: 'criteria' },
+    ),
+  )
+  if (project.scoringMethod === 'GRADE') {
+    const count = projectGradeLevels(db, project.id).length
+    items.push(
+      check(
+        'grade-levels',
+        count >= 2,
+        `평가등급이 ${count}개 등록되어 있습니다.`,
+        `등급 선택 방식인데 평가등급이 ${count}개뿐입니다. 평가기준에서 평가등급을 2개 이상 등록하세요.`,
+        { tab: 'criteria' },
+      ),
+    )
+  }
+  items.push(
+    check(
+      'vendors',
+      vendors.length >= 1,
+      `참가업체가 ${vendors.length}곳 등록되어 있습니다.`,
+      '참가업체가 없습니다. 참가업체·제안서에서 업체를 1곳 이상 추가하세요.',
+      { tab: 'vendors' },
+    ),
+  )
+  if (vendors.length > 0) {
+    const withoutProposal = vendors.filter(
+      (vendor) => !db.proposals.some((row) => row.projectVendorId === vendor.id && row.evaluatorVisible),
+    )
+    items.push(
+      check(
+        'proposals',
+        withoutProposal.length === 0,
+        '모든 참가업체에 평가위원 공개 제안서가 있습니다.',
+        `평가위원에게 공개된 제안서가 없는 업체가 있습니다: ${withoutProposal.map((row) => vendorNameOf(db, row)).join(', ')}. 참가업체·제안서에서 제안서를 올리세요.`,
+        { tab: 'vendors', projectVendorId: withoutProposal[0]?.id },
+      ),
+    )
+  }
+  const needed = project.trimMode === 'NONE' ? 1 : 3
+  items.push(
+    check(
+      'evaluators',
+      evaluators.length >= needed,
+      `평가위원이 ${evaluators.length}명 배정되어 있습니다.`,
+      project.trimMode === 'NONE'
+        ? '배정된 평가위원이 없습니다. 평가위원 탭에서 1명 이상 배정하세요.'
+        : `최고·최저점 제외를 쓰려면 평가위원이 3명 이상이어야 하는데 ${evaluators.length}명입니다. 평가위원 탭에서 더 배정하세요.`,
+      { tab: 'evaluators' },
+    ),
+  )
+  const missingTemplates = (['SECURITY', 'CONFLICT'] as const).filter(
+    (type) => !db.pledgeTemplates.some((row) => row.pledgeType === type && row.isActive),
+  )
+  items.push(
+    check(
+      'pledge-templates',
+      missingTemplates.length === 0,
+      '보안서약서와 이해충돌 확인서 양식이 등록되어 있습니다.',
+      `${missingTemplates.map((type) => (type === 'SECURITY' ? '보안서약서' : '이해충돌 확인서')).join(', ')} 양식이 없습니다. 서약서 양식 메뉴에서 등록하세요.`,
+    ),
+  )
+
+  if (leaves.some((row) => row.evalType === 'PRICE')) {
+    const formula = project.priceFormula
+    const errors = formula === null ? [] : validatePriceFormula(formula).filter((issue) => issue.level === 'error')
+    items.push(
+      check(
+        'price-formula',
+        formula !== null && errors.length === 0,
+        formula?.mode === 'MANUAL' ? '가격점수를 직접 입력하는 방식이며 사유가 적혀 있습니다.' : '가격 산식이 오류 없이 저장되어 있습니다.',
+        formula === null
+          ? '가격평가 항목이 있는데 가격 산식이 없습니다. 평가기준에서 가격 산식을 저장하세요.'
+          : `가격 산식에 오류가 있습니다. 평가기준에서 산식을 고치세요. (${errors[0]?.message ?? ''})`,
+        { tab: 'criteria' },
+      ),
+    )
+    if (formula !== null && formula.mode === 'FORMULA' && errors.length === 0) {
+      const missing = missingPriceInputs(db, project, formula)
+      items.push(
+        check(
+          'price-inputs',
+          missing.length === 0,
+          '가격 산식에 필요한 추정가격·사업예산이 입력되어 있습니다.',
+          `가격 산식이 쓰는 ${missing.join(', ')}이(가) 입력되지 않았습니다. 기본정보에서 입력하세요.`,
+          { tab: 'info' },
+        ),
+      )
+    }
+  }
+  return items
+}
+
+/** 확정 전 점검(docs/02-process.md 2.2 라) */
+export function confirmChecks(db: Db, project: Project, result: AggregateResult): CheckItem[] {
+  const items: CheckItem[] = []
+  const vendors = activeVendors(db, project.id)
+  const evaluators = activeEvaluators(db, project.id)
+  const leaves = leafCriteria(projectCriteria(db, project.id))
+
+  const waiting = evaluators.filter((row) => !hasSubmittedAll(db, row, vendors))
+  const everyoneSubmitted = evaluators.length > 0 && vendors.length > 0 && waiting.length === 0
+  items.push(
+    check(
+      'all-submitted',
+      everyoneSubmitted,
+      `평가위원 ${evaluators.length}명이 모든 업체의 평가를 최종제출했습니다.`,
+      evaluators.length === 0
+        ? '제외되지 않은 평가위원이 없습니다. 평가위원 탭을 확인하세요.'
+        : vendors.length === 0
+          ? '제외되지 않은 참가업체가 없습니다. 참가업체·제안서 탭을 확인하세요.'
+          : `아직 최종제출하지 않은 평가위원이 ${waiting.length}명 있습니다: ${waiting.map((row) => userName(db, row.userId)).join(', ')}. 진행현황에서 확인하세요.`,
+      { tab: evaluators.length === 0 ? 'evaluators' : vendors.length === 0 ? 'vendors' : 'progress' },
+    ),
+  )
+
+  // 제외된 위원이나 업체의 요청은 다시 제출될 수 없으므로 세지 않는다.
+  const vendorIds = new Set(vendors.map((row) => row.id))
+  const evaluatorIds = new Set(evaluators.map((row) => row.id))
+  const open = db.changeRequests.filter((row) => {
+    if (row.status !== 'REQUESTED' && row.status !== 'APPROVED') return false
+    const evaluation = db.evaluations.find((item) => item.id === row.evaluationId)
+    return evaluation !== undefined && evaluatorIds.has(evaluation.projectEvaluatorId) && vendorIds.has(evaluation.projectVendorId)
+  })
+  const requested = open.filter((row) => row.status === 'REQUESTED').length
+  items.push(
+    check(
+      'change-requests',
+      open.length === 0,
+      '승인 대기 중이거나 재평가가 진행 중인 변경 요청이 없습니다.',
+      `처리되지 않은 변경 요청이 있습니다(승인 대기 ${requested}건, 재평가 진행 중 ${open.length - requested}건). 변경요청·이력에서 처리하세요.`,
+      { tab: 'changes' },
+    ),
+  )
+
+  const quantLeaves = leaves.filter((row) => row.evalType === 'QUANT')
+  if (quantLeaves.length > 0) {
+    const missing: string[] = []
+    for (const vendor of vendors) {
+      for (const leaf of quantLeaves) {
+        if (!db.quantScores.some((row) => row.projectVendorId === vendor.id && row.criterionId === leaf.id)) {
+          missing.push(`${vendorNameOf(db, vendor)} - ${leaf.name}`)
+        }
+      }
+    }
+    items.push(
+      check(
+        'quant-scores',
+        missing.length === 0,
+        '정량평가 점수가 모든 업체에 입력되어 있습니다.',
+        `정량평가 점수가 입력되지 않은 곳이 ${missing.length}건 있습니다: ${missing.join(', ')}. 정량·가격평가에서 입력하세요.`,
+        { tab: 'base-scores' },
+      ),
+    )
+  }
+
+  if (leaves.some((row) => row.evalType === 'PRICE')) {
+    const problems: string[] = []
+    for (const vendor of vendors) {
+      const row = result.vendors.find((item) => item.projectVendorId === vendor.id)
+      if (row === undefined || row.priceScore === null) {
+        problems.push(`${vendorNameOf(db, vendor)}: ${row?.priceError ?? '가격점수를 계산할 수 없습니다.'}`)
+      } else if (project.priceFormula?.mode === 'MANUAL' && isBlank(vendor.manualPriceBasis)) {
+        problems.push(`${vendorNameOf(db, vendor)}: 가격점수의 산정 근거가 입력되지 않았습니다.`)
+      }
+    }
+    items.push(
+      check(
+        'price-scores',
+        problems.length === 0,
+        '모든 업체의 가격점수가 계산되었습니다.',
+        `가격점수를 정할 수 없는 업체가 있습니다. ${problems.join(' / ')}`,
+        { tab: 'base-scores' },
+      ),
+    )
+  }
+  return items
+}
+
+/**
+ * 최종제출 점검. 아직 제출하지 않은(작성 중이거나 재평가 중인) 업체마다 빠진 항목과 빠진 종합의견을 알린다.
+ * 다 채운 업체는 통과 항목 한 줄로 돌려준다.
+ */
+export function submitChecks(db: Db, project: Project, projectEvaluator: ProjectEvaluator): CheckItem[] {
+  const items: CheckItem[] = []
+  const leaves = qualLeavesOf(db, project.id)
+  for (const vendor of activeVendors(db, project.id)) {
+    const evaluation = findEvaluation(db, projectEvaluator.id, vendor.id)
+    if (evaluation?.status === 'SUBMITTED') continue
+    const name = vendorNameOf(db, vendor)
+    const filled = new Set(evaluation === undefined ? [] : scoresOf(db, evaluation.id).map((row) => row.criterionId))
+    let complete = true
+    for (const leaf of leaves) {
+      if (filled.has(leaf.id)) continue
+      complete = false
+      items.push({
+        key: `score-${vendor.id}-${leaf.id}`,
+        ok: false,
+        message: `${name}의 '${leaf.name}' 항목이 비어 있습니다. 점수를 입력해 주세요.`,
+        target: { projectVendorId: vendor.id, criterionId: leaf.id },
+      })
+    }
+    if (project.commentRequired && isBlank(evaluation?.overallComment)) {
+      complete = false
+      items.push({
+        key: `comment-${vendor.id}`,
+        ok: false,
+        message: `${name}의 종합의견이 비어 있습니다. 종합의견을 적어 주세요.`,
+        target: { projectVendorId: vendor.id },
+      })
+    }
+    if (complete) {
+      items.push({ key: `vendor-${vendor.id}`, ok: true, message: `${name}: 모든 항목을 입력했습니다.` })
+    }
+  }
+  return items
+}
+
+// ---------------------------------------------------------------------------
+// 평가위원 화면의 조회 묶음
+// ---------------------------------------------------------------------------
+
+/** 평가위원 본인의 배정 행. 배정되지 않았거나 사업이 아직 준비 중이면 없는 사업으로 응답한다. */
+export function myAssignment(db: Db, user: UserRow, projectId: Id): { project: Project; projectEvaluator: ProjectEvaluator } {
+  const project = db.projects.find((row) => row.id === projectId)
+  const projectEvaluator = db.projectEvaluators.find((row) => row.projectId === projectId && row.userId === user.id)
+  if (project === undefined || projectEvaluator === undefined || project.status === 'DRAFT') {
+    fail('NOT_FOUND', '배정된 평가사업을 찾을 수 없습니다.')
+  }
+  return { project, projectEvaluator }
+}
+
+/**
+ * 평가위원이 한 사업에서 보는 전부. 본인의 평가만 담는다.
+ * 입찰가격, 정량·가격 항목, 가격 산식, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
+ */
+export function myProjectView(db: Db, project: Project, projectEvaluator: ProjectEvaluator): MyProjectView {
+  const step = evaluatorStep(db, project, projectEvaluator)
+  const excluded = projectEvaluator.status === 'EXCLUDED'
+  const pledged = pledgeStateOf(db, projectEvaluator.id) === 'DONE'
+  const vendors = excluded ? [] : activeVendors(db, project.id)
+  const vendorIds = new Set(vendors.map((row) => row.id))
+  const criteria = excluded ? [] : projectCriteria(db, project.id).filter((row) => row.evalType === 'QUAL')
+  const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
+  const evaluations = db.evaluations
+    .filter((row) => row.projectEvaluatorId === projectEvaluator.id && vendorIds.has(row.projectVendorId))
+    .sort((a, b) => a.projectVendorId - b.projectVendorId)
+  const evaluationIds = new Set(
+    db.evaluations.filter((row) => row.projectEvaluatorId === projectEvaluator.id).map((row) => row.id),
+  )
+  return {
+    project: {
+      id: project.id,
+      code: project.code,
+      name: project.name,
+      department: project.department,
+      description: project.description,
+      evalAt: project.evalAt,
+      evalPlace: project.evalPlace,
+      status: project.status,
+      scoringMethod: project.scoringMethod,
+      commentRequired: project.commentRequired,
+      decimalPlaces: project.decimalPlaces,
+    },
+    step,
+    projectEvaluatorId: projectEvaluator.id,
+    pledgeTemplates: clone(db.pledgeTemplates.filter((row) => row.isActive).sort((a, b) => a.id - b.id)),
+    pledges: clone(validPledges(db, projectEvaluator.id)),
+    vendors: vendors.map((vendor) => ({
+      projectVendorId: vendor.id,
+      vendorName: vendorNameOf(db, vendor),
+      orderNo: vendor.orderNo,
+      // 서약을 마치기 전에는 제안서 목록을 내려보내지 않는다.
+      proposals: pledged
+        ? db.proposals
+            .filter((row) => row.projectVendorId === vendor.id && row.evaluatorVisible && row.docType !== 'PRICE')
+            .sort((a, b) => a.id - b.id)
+            .map((row) => ({
+              id: row.id,
+              docType: row.docType,
+              originalName: row.originalName,
+              fileSize: row.fileSize,
+              mimeType: row.mimeType,
+            }))
+        : [],
+    })),
+    criteria: clone(criteria),
+    gradeLevels: excluded ? [] : clone(projectGradeLevels(db, project.id)),
+    qualMax: criteriaTotals(criteria).qual,
+    evaluations: evaluations.map((row) => ({
+      ...clone(row),
+      scores: clone(scoresOf(db, row.id).filter((score) => leafIds.has(score.criterionId))),
+    })),
+    changeRequests: db.changeRequests
+      .filter((row) => evaluationIds.has(row.evaluationId))
+      .sort((a, b) => b.id - a.id)
+      .map((row) => changeRequestView(db, row)),
+  }
+}
