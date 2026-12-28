@@ -13,9 +13,9 @@ import type {
   ResultsView,
 } from '../api/contract'
 import { describePriceFormula } from '../domain/priceFormula'
+import { isAdminRole } from '../domain/types'
 import type {
   ChangeRequest,
-  Evaluation,
   Id,
   Project,
   ResultVersion,
@@ -26,27 +26,31 @@ import {
   aggregateOfVersion,
   audit,
   changeRequestView,
+  changeRequestsOf,
   clean,
   clone,
   computeAggregate,
   confirmChecks,
+  confirmedExtraOf,
   confirmedVersionOf,
   evaluationSheet,
   fail,
   filledCount,
   findEvaluation,
-  findProject,
   hasSubmittedAll,
   isBlank,
+  myAssignment,
   pledgeStateOf,
   projectCriteria,
   projectEvaluationIds,
   projectEvaluatorsOf,
   projectGradeLevels,
+  projectParties,
   projectSummary,
   projectVendorsOf,
   qualLeavesOf,
   requireAdmin,
+  requireSystemAdmin,
   requireUser,
   resultItemsOf,
   scoresOf,
@@ -65,49 +69,52 @@ function resultsView(db: Db, project: Project): ResultsView {
   // 확정 상태면 저장해 둔 확정 버전의 값을 그대로 보여준다. 다시 계산하지 않는다.
   const result = project.status === 'CONFIRMED' && confirmed !== null ? aggregateOfVersion(db, confirmed.version, confirmed.items) : computeAggregate(db, project)
   const evaluatorIds = new Set(projectEvaluatorsOf(db, project.id).map((row) => row.id))
+  const versions = db.resultVersions.filter((row) => row.projectId === project.id).sort((a, b) => b.versionNo - a.versionNo)
+  const userIds = new Set(versions.flatMap((row) => (row.cancelledBy === null ? [row.confirmedBy] : [row.confirmedBy, row.cancelledBy])))
   return {
     project: clone(project),
     aggregate: result,
     confirmChecks: confirmChecks(db, project, computeAggregate(db, project)),
     confirmed: clone(confirmed),
-    versions: clone(db.resultVersions.filter((row) => row.projectId === project.id).sort((a, b) => b.versionNo - a.versionNo)),
+    versions: clone(versions),
     evaluationIndex: db.evaluations
       .filter((row) => row.status === 'SUBMITTED' && evaluatorIds.has(row.projectEvaluatorId))
       .map((row) => ({ projectEvaluatorId: row.projectEvaluatorId, projectVendorId: row.projectVendorId, evaluationId: row.id })),
+    userNames: Object.fromEntries([...userIds].map((id) => [id, userName(db, id)])),
   }
-}
-
-/** 변경 요청이 속한 평가, 위원 배정, 사업 */
-function requestScope(db: Db, request: ChangeRequest) {
-  const evaluation = db.evaluations.find((row) => row.id === request.evaluationId)
-  const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
-  const project = db.projects.find((row) => row.id === projectEvaluator?.projectId)
-  if (!evaluation || !projectEvaluator || !project) fail('NOT_FOUND', '변경 요청의 대상 평가를 찾을 수 없습니다.')
-  return { evaluation, projectEvaluator, project }
 }
 
 export function createResultApi(ctx: Ctx): AdminResultApi {
   return {
     async getDashboard() {
       const db = ctx.read()
-      requireAdmin(ctx, db)
+      const scope = requireAdmin(ctx, db)
       const order = { OPEN: 0, DRAFT: 1, CONFIRMED: 2 }
+      const projectIds = new Set(scope.projects().map((row) => row.id))
+      // 부서관리자에게는 자기 부서 사업의 기록만 준다. 전후 값에는 다른 부서의 정보가 섞일 수 있어 비운다.
+      const logs =
+        scope.departmentId === null
+          ? db.auditLogs
+          : db.auditLogs
+              .filter((row) => row.projectId !== null && projectIds.has(row.projectId))
+              .map((row) => ({ ...row, before: null, after: null }))
       return {
-        projects: [...db.projects]
+        projects: scope
+          .projects()
           .sort((a, b) => order[a.status] - order[b.status] || b.id - a.id)
           .map((project) => projectSummary(db, project)),
-        pendingRequests: db.changeRequests
+        pendingRequests: scope
+          .changeRequests()
           .filter((row) => row.status === 'REQUESTED')
           .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt) || a.id - b.id)
           .map((row) => changeRequestView(db, row)),
-        recentLogs: clone(db.auditLogs.slice(-20).reverse()),
+        recentLogs: clone(logs.slice(-20).reverse()),
       }
     },
 
     async getProgress(projectId): Promise<ProgressView> {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      const project = findProject(db, projectId)
+      const project = requireAdmin(ctx, db).project(projectId)
       const vendors = activeVendors(db, projectId)
       const leaves = qualLeavesOf(db, projectId)
       // 점수는 싣지 않는다. 상태와 입력한 항목 수만 싣는다.
@@ -144,34 +151,30 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
 
     async getResults(projectId) {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      return resultsView(db, findProject(db, projectId))
+      return resultsView(db, requireAdmin(ctx, db).project(projectId))
     },
 
     async getResultVersion(resultVersionId) {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      const version = db.resultVersions.find((row) => row.id === resultVersionId)
-      if (version === undefined) fail('NOT_FOUND', '확정 버전을 찾을 수 없습니다.')
+      const { version } = requireAdmin(ctx, db).resultVersion(resultVersionId)
       return clone({ version, items: resultItemsOf(db, version.id) })
     },
 
     async getEvaluationSheet(evaluationId) {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      const evaluation = db.evaluations.find((row) => row.id === evaluationId)
-      if (evaluation === undefined) fail('NOT_FOUND', '평가표를 찾을 수 없습니다.')
+      const { evaluation, project } = requireAdmin(ctx, db).evaluation(evaluationId)
       // 관리자는 제출되지 않은(작성 중, 재평가 중) 평가의 점수를 볼 수 없다.
       if (evaluation.status !== 'SUBMITTED') {
         fail('FORBIDDEN', '제출되지 않은 평가는 볼 수 없습니다. 평가위원이 최종제출한 뒤에 볼 수 있습니다.')
       }
-      return evaluationSheet(db, evaluation)
+      return evaluationSheet(db, project, evaluation)
     },
 
     async confirmResults(projectId, adjustments) {
       return ctx.write((db) => {
-        const me = requireAdmin(ctx, db)
-        const project = findProject(db, projectId)
+        const scope = requireAdmin(ctx, db)
+        const { me } = scope
+        const project = scope.project(projectId)
         if (project.status === 'CONFIRMED') fail('CONFLICT', '이미 결과가 확정된 사업입니다.')
         if (project.status !== 'OPEN') fail('CONFLICT', '평가중인 사업만 결과를 확정할 수 있습니다.')
 
@@ -249,6 +252,12 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
         db.resultVersions.push(version)
         db.resultExtras.push({
           resultVersionId: version.id,
+          // 확정한 뒤 업체, 계정, 부서의 이름을 고쳐도 이 버전의 보고서는 확정 시점의 이름으로 나온다.
+          ...clone(projectParties(db, project)),
+          confirmedByName: me.name,
+          formulaChangerNames: Object.fromEntries(
+            db.priceFormulaChanges.filter((row) => row.projectId === projectId).map((row) => [String(row.changedBy), userName(db, row.changedBy)]),
+          ),
           qualMax: result.qualMax,
           quantMax: result.quantMax,
           techMax: result.techMax,
@@ -304,8 +313,9 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
 
     async cancelConfirm(projectId, reason) {
       return ctx.write((db) => {
-        const me = requireAdmin(ctx, db)
-        const project = findProject(db, projectId)
+        const scope = requireAdmin(ctx, db)
+        const { me } = scope
+        const project = scope.project(projectId)
         const confirmed = confirmedVersionOf(db, projectId)
         if (project.status !== 'CONFIRMED' || confirmed === null) fail('CONFLICT', '확정된 사업이 아니어서 확정을 취소할 수 없습니다.')
         if (isBlank(reason)) fail('VALIDATION', '확정을 취소하는 사유를 적어 주세요.')
@@ -328,10 +338,9 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
 
     async updateNegotiation(resultItemId, input) {
       return ctx.write((db) => {
-        const me = requireAdmin(ctx, db)
-        const item = db.resultItems.find((row) => row.id === resultItemId)
-        const version = db.resultVersions.find((row) => row.id === item?.resultVersionId)
-        if (item === undefined || version === undefined) fail('NOT_FOUND', '확정 결과를 찾을 수 없습니다.')
+        const scope = requireAdmin(ctx, db)
+        const { me } = scope
+        const { item, version } = scope.resultItem(resultItemId)
         if (version.status !== 'CONFIRMED') fail('CONFLICT', '취소된 확정 버전에는 협상 진행을 기록할 수 없습니다.')
         if (!item.isNegotiationEligible) fail('CONFLICT', '협상적격이 아닌 업체에는 협상 진행을 기록할 수 없습니다.')
         if (!NEGOTIATION_STATUSES.includes(input?.status)) fail('VALIDATION', '협상 진행 상태를 선택해 주세요.')
@@ -355,10 +364,9 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
 export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
   function review(requestId: Id, comment: string, approve: boolean) {
     return ctx.write((db) => {
-      const me = requireAdmin(ctx, db)
-      const request = db.changeRequests.find((row) => row.id === requestId)
-      if (request === undefined) fail('NOT_FOUND', '변경 요청을 찾을 수 없습니다.')
-      const { evaluation, project } = requestScope(db, request)
+      const scope = requireAdmin(ctx, db)
+      const { me } = scope
+      const { request, evaluation, project } = scope.changeRequest(requestId)
       if (request.status !== 'REQUESTED') fail('CONFLICT', '이미 처리된 변경 요청입니다.')
       if (request.requestedBy === me.id) {
         fail('FORBIDDEN', '본인이 등록한 변경 요청은 직접 승인하거나 반려할 수 없습니다. 다른 관리자가 처리해야 합니다.')
@@ -402,18 +410,23 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
     async listChangeRequests(filter) {
       const db = ctx.read()
       const me = requireUser(ctx, db)
-      // 평가위원에게는 본인 평가에 대한 요청만 내려보낸다.
-      const myEvaluatorIds =
-        me.role === 'ADMIN' ? null : new Set(db.projectEvaluators.filter((row) => row.userId === me.id).map((row) => row.id))
+      let visible: ChangeRequest[]
+      if (isAdminRole(me.role)) {
+        const scope = requireAdmin(ctx, db)
+        if (filter?.projectId !== undefined) scope.project(filter.projectId)
+        visible = scope.changeRequests()
+      } else {
+        // 평가위원에게는 본인 평가에 대한 요청만, 제외되지 않은 사업의 것만 내려보낸다.
+        visible = changeRequestsOf(
+          db,
+          db.projectEvaluators.filter((row) => row.userId === me.id),
+        )
+      }
       const inProject = filter?.projectId === undefined ? null : projectEvaluationIds(db, filter.projectId)
-      return db.changeRequests
-        .filter((row) => {
-          if (filter?.status !== undefined && row.status !== filter.status) return false
-          if (inProject !== null && !inProject.has(row.evaluationId)) return false
-          if (myEvaluatorIds === null) return true
-          const evaluation = db.evaluations.find((item) => item.id === row.evaluationId)
-          return evaluation !== undefined && myEvaluatorIds.has(evaluation.projectEvaluatorId)
-        })
+      return visible
+        .filter(
+          (row) => (filter?.status === undefined || row.status === filter.status) && (inProject === null || inProject.has(row.evaluationId)),
+        )
         .sort((a, b) => b.id - a.id)
         .map((row) => changeRequestView(db, row))
     },
@@ -421,20 +434,24 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
     async createChangeRequest(evaluationId, reason) {
       return ctx.write((db) => {
         const me = requireUser(ctx, db)
-        const evaluation: Evaluation | undefined = db.evaluations.find((row) => row.id === evaluationId)
-        const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
-        const projectVendor = db.projectVendors.find((row) => row.id === evaluation?.projectVendorId)
-        const project = db.projects.find((row) => row.id === projectEvaluator?.projectId)
-        // 평가위원은 본인 평가에 대해서만 요청할 수 있다. 남의 평가는 있는지조차 알려주지 않는다.
-        if (me.role !== 'ADMIN' && (projectEvaluator === undefined || projectEvaluator.userId !== me.id)) {
-          fail('FORBIDDEN', '본인의 평가에 대해서만 변경을 요청할 수 있습니다.')
+        const byAdmin = isAdminRole(me.role)
+        const findMine = () => {
+          const evaluation = db.evaluations.find((row) => row.id === evaluationId)
+          const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
+          const projectVendor = db.projectVendors.find((row) => row.id === evaluation?.projectVendorId)
+          const project = db.projects.find((row) => row.id === projectEvaluator?.projectId)
+          // 평가위원은 본인 평가에 대해서만 요청할 수 있다. 남의 평가는 있는지조차 알려주지 않는다.
+          if (!evaluation || !projectVendor || !project || projectEvaluator?.userId !== me.id) {
+            fail('FORBIDDEN', '본인의 평가에 대해서만 변경을 요청할 수 있습니다.')
+          }
+          return { evaluation, projectEvaluator, projectVendor, project }
         }
-        if (!evaluation || !projectEvaluator || !projectVendor || !project) fail('NOT_FOUND', '평가표를 찾을 수 없습니다.')
+        const { evaluation, projectEvaluator, projectVendor, project } = byAdmin ? requireAdmin(ctx, db).evaluation(evaluationId) : findMine()
         if (isBlank(reason)) fail('VALIDATION', '변경을 요청하는 사유를 적어 주세요.')
         if (projectEvaluator.status !== 'ACTIVE' || projectVendor.status !== 'ACTIVE') {
           fail('CONFLICT', '제외된 위원이나 제외된 업체의 평가는 변경을 요청할 수 없습니다.')
         }
-        if (me.role === 'ADMIN' && project.status !== 'OPEN') {
+        if (byAdmin && project.status !== 'OPEN') {
           fail('CONFLICT', '평가중인 사업에서만 변경 요청을 등록할 수 있습니다. 확정된 사업이면 먼저 확정을 취소하세요.')
         }
         if (db.changeRequests.some((row) => row.evaluationId === evaluationId && (row.status === 'REQUESTED' || row.status === 'APPROVED'))) {
@@ -478,8 +495,7 @@ export function createReportApi(ctx: Ctx): AdminReportApi {
   return {
     async getEvaluationSheets(projectId, filter) {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      findProject(db, projectId)
+      const project = requireAdmin(ctx, db).project(projectId)
       // 제외된 위원·업체의 평가표는 그 위원이나 업체를 직접 고른 경우에만 준다.
       const evaluators = new Map(projectEvaluatorsOf(db, projectId).map((row) => [row.id, row]))
       const vendors = new Map(projectVendorsOf(db, projectId).map((row) => [row.id, row]))
@@ -502,67 +518,59 @@ export function createReportApi(ctx: Ctx): AdminReportApi {
             a.projectEvaluatorId - b.projectEvaluatorId ||
             (vendors.get(a.projectVendorId)?.orderNo ?? 0) - (vendors.get(b.projectVendorId)?.orderNo ?? 0),
         )
-        .map((row) => evaluationSheet(db, row))
+        .map((row) => evaluationSheet(db, project, row))
     },
 
     async getReportData(projectId): Promise<ReportData> {
       const db = ctx.read()
-      requireAdmin(ctx, db)
-      const project = findProject(db, projectId)
+      const project = requireAdmin(ctx, db).project(projectId)
       const confirmed = project.status === 'CONFIRMED' ? confirmedVersionOf(db, projectId) : null
       const snapshot = confirmed?.version.settingsSnapshot ?? null
+      // 확정 상태면 부서, 위원, 업체의 이름도 확정할 때 저장한 값으로 낸다.
+      const extra = confirmedExtraOf(db, project)
+      const parties = extra ?? projectParties(db, project)
       return {
         project: clone(project),
         // 확정 상태면 확정할 때 저장한 평가기준과 결과로 만든다.
         criteria: clone(snapshot?.criteria ?? projectCriteria(db, projectId)),
         gradeLevels: clone(snapshot?.gradeLevels ?? projectGradeLevels(db, projectId)),
-        evaluators: projectEvaluatorsOf(db, projectId).map((row) => {
-          const user = db.users.find((item) => item.id === row.userId)
-          return {
-            projectEvaluatorId: row.id,
-            name: user?.name ?? '(알 수 없음)',
-            affiliation: user?.affiliation ?? null,
-            evaluatorType: user?.evaluatorType ?? null,
-            status: row.status,
-          }
-        }),
-        vendors: projectVendorsOf(db, projectId).map((row) => ({
-          projectVendorId: row.id,
-          vendorName: vendorNameOf(db, row),
-          orderNo: row.orderNo,
-          status: row.status,
-          bidPrice: row.bidPrice,
-          manualPriceBasis: row.manualPriceBasis,
-        })),
+        departmentName: parties.departmentName,
+        evaluators: clone(parties.evaluators),
+        vendors: clone(parties.vendors),
         aggregate: confirmed !== null ? aggregateOfVersion(db, confirmed.version, confirmed.items) : computeAggregate(db, project),
         confirmed:
           confirmed === null
             ? null
-            : clone({ version: confirmed.version, items: confirmed.items, confirmedByName: userName(db, confirmed.version.confirmedBy) }),
+            : clone({ version: confirmed.version, items: confirmed.items, confirmedByName: extra?.confirmedByName ?? userName(db, confirmed.version.confirmedBy) }),
         priceFormulaText: describePriceFormula(snapshot !== null ? snapshot.settings.priceFormula : project.priceFormula),
         // 보고서에는 일어난 순서대로 싣는다.
         priceFormulaChanges: db.priceFormulaChanges
           .filter((row) => row.projectId === projectId)
           .sort((a, b) => a.id - b.id)
-          .map((row) => ({ ...clone(row), changedByName: userName(db, row.changedBy) })),
+          .map((row) => ({
+            ...clone(row),
+            changedByName: extra?.formulaChangerNames[String(row.changedBy)] ?? userName(db, row.changedBy),
+          })),
       }
     },
 
     async logExport(projectId, kind, format) {
       ctx.write((db) => {
         const me = requireUser(ctx, db)
-        const project = findProject(db, projectId)
         if (!['EVALUATION_SHEET', 'TALLY', 'RESULT_REPORT'].includes(kind) || !['PDF', 'XLSX'].includes(format)) {
           fail('VALIDATION', '출력할 문서의 종류와 형식을 선택해 주세요.')
         }
-        if (me.role !== 'ADMIN') {
+        if (!isAdminRole(me.role)) {
+          // 배정되지 않았거나 준비 중인 사업은 없는 사업과 똑같이 답한다.
+          const { projectEvaluator } = myAssignment(db, me, projectId)
+          if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
           // 평가위원은 최종제출한 본인 평가표만 출력할 수 있다.
-          const mine = db.projectEvaluators.find((row) => row.projectId === projectId && row.userId === me.id)
-          const submitted = mine !== undefined && db.evaluations.some((row) => row.projectEvaluatorId === mine.id && row.status === 'SUBMITTED')
-          if (kind !== 'EVALUATION_SHEET' || !submitted || project.status === 'DRAFT') {
+          const submitted = db.evaluations.some((row) => row.projectEvaluatorId === projectEvaluator.id && row.status === 'SUBMITTED')
+          if (kind !== 'EVALUATION_SHEET' || !submitted) {
             fail('FORBIDDEN', '평가위원은 최종제출한 본인 평가표만 출력할 수 있습니다.')
           }
         } else {
+          const project = requireAdmin(ctx, db).project(projectId)
           if (project.status === 'DRAFT') fail('CONFLICT', '평가를 개시한 뒤에 출력할 수 있습니다.')
           if (kind === 'RESULT_REPORT' && project.status !== 'CONFIRMED') {
             fail('CONFLICT', '결과보고서는 결과를 확정한 뒤에 출력할 수 있습니다.')
@@ -572,9 +580,16 @@ export function createReportApi(ctx: Ctx): AdminReportApi {
       })
     },
 
+    async logAuditExport() {
+      ctx.write((db) => {
+        const { me } = requireSystemAdmin(ctx, db)
+        audit(ctx, db, me, 'EXPORT', { entityType: 'audit_logs', after: { kind: 'AUDIT_LOG', format: 'XLSX' } })
+      })
+    },
+
     async listAuditLogs(filter) {
       const db = ctx.read()
-      requireAdmin(ctx, db)
+      requireSystemAdmin(ctx, db)
       const from = filter?.from ? Date.parse(filter.from) : Number.NaN
       const to = filter?.to ? Date.parse(filter.to) : Number.NaN
       return clone(

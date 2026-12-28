@@ -63,11 +63,12 @@ function groupCriteria(criteria: Criterion[]): SheetGroup[] {
 
 /** 평가표 본문. 항목별 등급·점수·의견과 종합의견. */
 export function EvaluationSheetBody({ sheet }: { sheet: EvaluationSheet }) {
-  const { evaluation, project } = sheet
+  const { evaluation } = sheet
   const groups = groupCriteria(sheet.criteria)
   const scoreByCriterion = new Map(sheet.scores.map((score) => [score.criterionId, score]))
   const gradeLabel = new Map(sheet.gradeLevels.map((grade) => [grade.id, grade.label]))
-  const byGrade = project.scoringMethod === 'GRADE'
+  // 입력 방식은 문항마다 다르다. 등급을 고르는 문항이 하나라도 있으면 등급 열을 두고, 직접 입력 문항은 "-"로 둔다.
+  const byGrade = sheet.criteria.some((criterion) => criterion.scoringMethod === 'GRADE')
 
   return (
     <div className="stack">

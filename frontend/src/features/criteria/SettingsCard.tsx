@@ -1,5 +1,5 @@
 /**
- * A-04 평가기준 ③ 집계 방식: 입력 방식, 최고·최저점 제외, 소수점, 동점 기준, 협상적격 기준.
+ * A-04 평가기준 ③ 집계 방식: 사업 총점, 종합의견, 최고·최저점 제외, 소수점, 동점 기준, 협상적격 기준.
  * 설정마다 옆에 예시 계산을 보여준다. 규칙은 docs/02-process.md 2.4.
  */
 import type { ReactNode } from 'react'
@@ -7,18 +7,20 @@ import { api } from '../../api'
 import type { CriteriaBundle } from '../../api'
 import { gradeToScore, roundScore } from '../../domain/scoring'
 import { LABELS } from '../../domain/types'
-import type { RoundingMode, ScoringMethod, TieBreakRule, TrimMode } from '../../domain/types'
-import { useRunAction } from '../../hooks'
+import type { RoundingMode, TieBreakRule, TrimMode } from '../../domain/types'
+import { useRunAction, useUnsavedChanges } from '../../hooks'
 import { Badge, Button, Card, Checkbox, Field, formatNumber, formatScore, NumberInput, RadioGroup, Select } from '../../ui'
-import { validateSettings } from './criteriaModel'
+import { toSettingsDraft, validateSettings } from './criteriaModel'
 import type { SettingsDraft } from './criteriaModel'
-import type { Draft } from './useDraft'
+import { DraftConflictNotice } from './DraftConflictNotice'
+import { useDraft } from './useDraft'
 import './criteria.css'
 
 export interface SettingsCardProps {
   bundle: CriteriaBundle
-  draft: Draft<SettingsDraft>
   locked: boolean
+  /** 저장한 뒤의 평가기준을 넘긴다. */
+  onSaved: (bundle: CriteriaBundle) => void
 }
 
 /** 예시에 쓰는 위원 5명의 정성 합계 */
@@ -45,10 +47,12 @@ function Example({ children }: { children: ReactNode }) {
   )
 }
 
-export function SettingsCard({ bundle, draft, locked }: SettingsCardProps) {
+export function SettingsCard({ bundle, locked, onSaved }: SettingsCardProps) {
   const { project, totals } = bundle
+  const draft = useDraft<SettingsDraft>(toSettingsDraft(project))
   const settings = draft.value
   const { run, pending } = useRunAction()
+  useUnsavedChanges(draft.dirty && !locked)
   const errors = validateSettings(settings)
   const valid = errors.totalScore === undefined && errors.negotiationThresholdRate === undefined
 
@@ -58,9 +62,12 @@ export function SettingsCard({ bundle, draft, locked }: SettingsCardProps) {
 
   async function save() {
     if (!valid || settings.totalScore === null) return
-    await run(() => api.saveSettings(project.id, { ...settings, totalScore: settings.totalScore ?? 0 }), {
+    const result = await run(() => api.saveSettings(project.id, { ...settings, totalScore: settings.totalScore ?? 0 }), {
       successMessage: '집계 방식을 저장했습니다.',
     })
+    if (!result.ok) return
+    draft.commit(settings, toSettingsDraft(result.data))
+    onSaved({ ...bundle, project: result.data })
   }
 
   const techMax = Math.round((totals.qual + totals.quant) * 100) / 100
@@ -74,7 +81,7 @@ export function SettingsCard({ bundle, draft, locked }: SettingsCardProps) {
   return (
     <Card
       title="③ 집계 방식"
-      description="점수를 어떻게 입력받고 어떻게 집계할지 정합니다. 예시는 지금 고른 설정으로 계산한 것입니다."
+      description="점수를 어떻게 집계할지 정합니다. 예시는 지금 고른 설정으로 계산한 것입니다."
       actions={
         locked ? undefined : (
           <>
@@ -96,6 +103,7 @@ export function SettingsCard({ bundle, draft, locked }: SettingsCardProps) {
       }
     >
       <div className="stack">
+        {draft.conflict && !locked && <DraftConflictNotice onLoad={draft.reset} />}
         <div className="crit-setting">
           <Field label="사업 총점" required error={errors.totalScore} hint="평가항목 배점 합계가 이 값과 같아야 평가를 개시할 수 있습니다.">
             <NumberInput
@@ -113,32 +121,18 @@ export function SettingsCard({ bundle, draft, locked }: SettingsCardProps) {
         </div>
 
         <div className="crit-setting">
-          <div className="stack stack--sm">
-            <Field label="정성평가 입력 방식">
-              <RadioGroup<ScoringMethod>
-                value={settings.scoringMethod}
-                onChange={(scoringMethod) => set({ scoringMethod })}
-                disabled={locked}
-                direction="column"
-                options={[
-                  { value: 'GRADE', label: LABELS.scoringMethod.GRADE, description: '평가위원이 항목마다 등급을 고릅니다.' },
-                  { value: 'DIRECT', label: LABELS.scoringMethod.DIRECT, description: '평가위원이 항목마다 점수를 적습니다.' },
-                ]}
-              />
-            </Field>
-            <Checkbox
-              checked={settings.commentRequired}
-              onChange={(commentRequired) => set({ commentRequired })}
-              disabled={locked}
-              hint="켜면 평가위원이 업체마다 종합의견을 적어야 최종제출할 수 있습니다."
-            >
-              업체별 종합의견을 반드시 적게 한다
-            </Checkbox>
-          </div>
+          <Checkbox
+            checked={settings.commentRequired}
+            onChange={(commentRequired) => set({ commentRequired })}
+            disabled={locked}
+            hint="켜면 평가위원이 업체마다 종합의견을 적어야 최종제출할 수 있습니다."
+          >
+            업체별 종합의견을 반드시 적게 한다
+          </Checkbox>
           <Example>
-            {settings.scoringMethod === 'GRADE'
-              ? `배점 10점 항목에서 비율 90%인 등급을 고르면 10 × 90% = ${formatNumber(gradeToScore(10, 90), 4)}점입니다. 등급과 비율은 위 "평가등급"에서 정합니다.`
-              : '배점 10점 항목이면 0점 이상 10점 이하의 점수를 직접 적습니다. 평가등급은 쓰지 않습니다.'}
+            {settings.commentRequired
+              ? '업체가 3곳이면 종합의견 3개를 모두 적어야 최종제출할 수 있습니다.'
+              : '종합의견을 비워 둔 업체가 있어도 최종제출할 수 있습니다.'}
           </Example>
         </div>
 

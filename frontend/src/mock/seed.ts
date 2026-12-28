@@ -1,9 +1,10 @@
 /**
- * 시연용 샘플 자료. 가상의 평가사업 1건, 참가업체 3곳, 평가위원 7명.
+ * 시연용 샘플 자료. 부서 2곳, 관리자 4명(전체관리자 2, 부서관리자 2), 가상의 평가사업 1건, 참가업체 3곳, 평가위원 7명.
  * 업체명, 성명, 소속, 연락처는 모두 지어낸 값이다.
  */
 import { BUILTIN_PRICE_FORMULAS } from '../domain/priceFormula'
 import { gradeToScore } from '../domain/scoring'
+import { LABELS } from '../domain/types'
 import type {
   AuditAction,
   Criterion,
@@ -37,34 +38,57 @@ export interface DemoScenario {
 
 export const DEMO_PASSWORD = 'demo1234!'
 
+/** 샘플 부서. 순서대로 id 1, 2 */
+const SEED_DEPARTMENTS = ['총무처 구매팀', '정보전산원'] as const
+type SeedDepartment = (typeof SEED_DEPARTMENTS)[number]
+/** 샘플 사업의 발주부서 */
+const PROJECT_DEPARTMENT: SeedDepartment = '정보전산원'
+
+function departmentIdOf(name: SeedDepartment): Id {
+  return SEED_DEPARTMENTS.indexOf(name) + 1
+}
+
 interface SeedUser {
   loginId: string
   name: string
   role: Role
   evaluatorType: EvaluatorType | null
+  /** 부서관리자의 소속 부서. 샘플 평가위원은 모두 공용 위원이라 없다. */
+  department?: SeedDepartment
   affiliation: string
   position: string
+  /** 이메일을 등록하지 않은 계정(메일을 보낼 수 없는 경우의 시연용) */
+  noEmail?: true
 }
 
 const SEED_USERS: SeedUser[] = [
-  { loginId: 'admin1', name: '구매담당1', role: 'ADMIN', evaluatorType: null, affiliation: '○○대학교 총무처 구매팀', position: '주무관' },
-  { loginId: 'admin2', name: '구매담당2', role: 'ADMIN', evaluatorType: null, affiliation: '○○대학교 총무처 구매팀', position: '팀장' },
-  { loginId: 'eval1', name: '평가위원1', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '○○대학교 컴퓨터공학과', position: '교수' },
-  { loginId: 'eval2', name: '평가위원2', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '○○대학교 경영학과', position: '교수' },
-  { loginId: 'eval3', name: '평가위원3', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '○○대학교 정보전산원', position: '팀장' },
-  { loginId: 'eval4', name: '평가위원4', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '○○대학교 교무처 학사지원팀', position: '팀장' },
+  { loginId: 'admin1', name: '전체관리자1', role: 'ADMIN', evaluatorType: null, affiliation: '총무처 구매팀', position: '주무관' },
+  { loginId: 'admin2', name: '전체관리자2', role: 'ADMIN', evaluatorType: null, affiliation: '총무처 구매팀', position: '팀장' },
+  { loginId: 'eval1', name: '평가위원1', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '컴퓨터공학과', position: '교수' },
+  { loginId: 'eval2', name: '평가위원2', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '경영학과', position: '교수' },
+  { loginId: 'eval3', name: '평가위원3', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '정보전산원', position: '팀장' },
+  { loginId: 'eval4', name: '평가위원4', role: 'EVALUATOR', evaluatorType: 'INTERNAL', affiliation: '교무처 학사지원팀', position: '팀장' },
   { loginId: 'eval5', name: '평가위원5', role: 'EVALUATOR', evaluatorType: 'EXTERNAL', affiliation: '△△대학교 소프트웨어학과', position: '교수' },
   { loginId: 'eval6', name: '평가위원6', role: 'EVALUATOR', evaluatorType: 'EXTERNAL', affiliation: '□□대학교 정보보호학과', position: '교수' },
-  { loginId: 'eval7', name: '평가위원7', role: 'EVALUATOR', evaluatorType: 'EXTERNAL', affiliation: '◇◇정보기술연구원', position: '책임연구원' },
+  { loginId: 'eval7', name: '평가위원7', role: 'EVALUATOR', evaluatorType: 'EXTERNAL', affiliation: '◇◇정보기술연구원', position: '책임연구원', noEmail: true },
+  { loginId: 'dept1', name: '부서관리자1', role: 'DEPT_ADMIN', evaluatorType: null, department: '정보전산원', affiliation: '정보전산원', position: '주무관' },
+  { loginId: 'dept2', name: '부서관리자2', role: 'DEPT_ADMIN', evaluatorType: null, department: '총무처 구매팀', affiliation: '총무처 구매팀', position: '주무관' },
 ]
 
-export const demoAccounts: DemoAccount[] = SEED_USERS.map((user) => ({
-  loginId: user.loginId,
-  password: DEMO_PASSWORD,
-  name: user.name,
-  roleLabel:
-    user.role === 'ADMIN' ? '관리자' : user.evaluatorType === 'INTERNAL' ? '평가위원(내부)' : '평가위원(외부)',
-}))
+function roleLabelOf(user: SeedUser): string {
+  const detail = user.role === 'DEPT_ADMIN' ? user.department : user.evaluatorType === null ? undefined : LABELS.evaluatorType[user.evaluatorType]
+  return detail === undefined ? LABELS.role[user.role] : `${LABELS.role[user.role]}(${detail})`
+}
+
+/** 로그인 화면에 보여주는 시연 계정: 전체관리자, 부서관리자, 평가위원 순 */
+export const demoAccounts: DemoAccount[] = (['ADMIN', 'DEPT_ADMIN', 'EVALUATOR'] as const).flatMap((role) =>
+  SEED_USERS.filter((user) => user.role === role).map((user) => ({
+    loginId: user.loginId,
+    password: DEMO_PASSWORD,
+    name: user.name,
+    roleLabel: roleLabelOf(user),
+  })),
+)
 
 export const demoScenarios: DemoScenario[] = [
   {
@@ -323,6 +347,11 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
   const DAY = 24 * 60
   const createdAt = at(10 * DAY)
 
+  // 부서
+  for (const [index, name] of SEED_DEPARTMENTS.entries()) {
+    db.departments.push({ id: index + 1, name, isActive: true, createdAt, updatedAt: createdAt })
+  }
+
   // 사용자
   for (const [index, user] of SEED_USERS.entries()) {
     const salt = `sample-${user.loginId}`
@@ -332,10 +361,11 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
       name: user.name,
       role: user.role,
       evaluatorType: user.evaluatorType,
+      departmentId: user.department === undefined ? null : departmentIdOf(user.department),
       affiliation: user.affiliation,
       position: user.position,
       phone: `010-0000-${String(index + 1).padStart(4, '0')}`,
-      email: `${user.loginId}@example.com`,
+      email: user.noEmail ? null : `${user.loginId}@example.com`,
       authProvider: 'LOCAL',
       externalId: null,
       mustChangePassword: false,
@@ -400,7 +430,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
     id: projectId,
     code: '2027-001',
     name: PROJECT_NAME,
-    department: '정보전산원',
+    departmentId: departmentIdOf(PROJECT_DEPARTMENT),
     description: '노후한 학사정보시스템의 수강신청, 성적, 학적 관리 기능을 개선하고 모바일 환경을 지원한다.',
     budgetAmount: 550_000_000,
     estimatedPrice: 500_000_000,
@@ -412,7 +442,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
     createdAt,
     updatedAt: isOpen ? openedAt : at(DAY),
     totalScore: 100,
-    scoringMethod: 'GRADE',
+    gradeInputMode: 'RATIO',
     commentRequired: true,
     trimMode: 'TOTAL',
     decimalPlaces: 2,
@@ -437,6 +467,8 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
       description: group.description,
       maxScore: group.children ? null : (group.maxScore ?? null),
       sortOrder: criterionId,
+      scoringMethod: null,
+      gradeScores: null,
     }
     db.criteria.push(parent)
     for (const child of group.children ?? []) {
@@ -450,6 +482,8 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
         description: child.description,
         maxScore: child.maxScore,
         sortOrder: criterionId,
+        scoringMethod: group.evalType === 'QUAL' ? 'GRADE' : null,
+        gradeScores: null,
       }
       db.criteria.push(leaf)
       if (group.evalType === 'QUAL') qualLeaves.push(leaf)
@@ -566,8 +600,8 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
           ipAddress: null,
           voidedAt: null,
         })
+        log(minutesAgo, evaluatorUserIds[evaluatorIndex], 'PLEDGE_SIGN', 'pledges', db.pledges.length, { pledgeType: template.pledgeType })
       }
-      log(minutesAgo, evaluatorUserIds[evaluatorIndex], 'PLEDGE_SIGN', 'project_evaluators', projectEvaluatorId)
     }
 
     /** 위원 한 명이 업체 한 곳에 입력한 평가표. itemCount만큼만 입력한다. */
@@ -635,6 +669,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
   })
 
   db.seq = {
+    departments: db.departments.length,
     users: db.users.length,
     vendors: db.vendors.length,
     projects: db.projects.length,

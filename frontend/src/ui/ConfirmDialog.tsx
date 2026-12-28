@@ -142,6 +142,7 @@ function objectParticle(word: string): string {
 type ConfirmFn = (options: ConfirmOptions) => Promise<ConfirmResult>
 
 const ConfirmContext = createContext<ConfirmFn | null>(null)
+const DismissContext = createContext<() => void>(() => undefined)
 
 interface PendingConfirm {
   id: number
@@ -172,6 +173,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     request?.resolve(result)
   }, [])
 
+  const dismiss = useCallback(() => handleResult({ confirmed: false, reason: '' }), [handleResult])
+
   // 화면이 사라질 때 기다리는 쪽이 멈춰 있지 않게 취소로 끝낸다.
   useEffect(() => {
     return () => {
@@ -184,7 +187,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   return (
     <ConfirmContext.Provider value={value}>
-      {children}
+      <DismissContext.Provider value={dismiss}>{children}</DismissContext.Provider>
       {pending && <ConfirmDialog key={pending.id} open options={pending.options} onResult={handleResult} />}
     </ConfirmContext.Provider>
   )
@@ -197,4 +200,9 @@ export function useConfirm(): ConfirmFn {
     throw new Error('useConfirm은 <UiProviders>(또는 <ConfirmProvider>) 안에서만 쓸 수 있습니다.')
   }
   return confirm
+}
+
+/** 떠 있는 확인 창을 취소로 닫는 함수. 로그인이 풀려 창을 띄운 화면이 사라질 때 쓴다(app/AuthProvider). */
+export function useDismissConfirm(): () => void {
+  return useContext(DismissContext)
 }

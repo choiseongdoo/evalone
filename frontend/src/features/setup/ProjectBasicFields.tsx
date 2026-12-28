@@ -1,10 +1,10 @@
 /**
  * 사업 기본정보 입력란 묶음. 새 사업 등록과 A-03 기본정보가 함께 쓴다.
- * 사용 예: <ProjectBasicFields value={form} onChange={setForm} errors={errors} status="DRAFT" />
+ * 사용 예: <ProjectBasicFields value={form} onChange={setForm} errors={errors} status="DRAFT" departments={departments} />
  */
-import type { ProjectStatus } from '../../domain/types'
-import { Field, MoneyInput, Textarea, TextInput } from '../../ui'
-import { fieldHint, isFieldLocked } from './projectForm'
+import type { Department, Id, ProjectStatus } from '../../domain/types'
+import { Field, MoneyInput, Select, Textarea, TextInput } from '../../ui'
+import { departmentOptions, fieldHint, isFieldLocked } from './projectForm'
 import type { ProjectFormErrors, ProjectFormField, ProjectFormValue } from './projectForm'
 
 export interface ProjectBasicFieldsProps {
@@ -13,11 +13,26 @@ export interface ProjectBasicFieldsProps {
   errors: ProjectFormErrors
   /** 사업 상태. 상태에 따라 잠기는 입력란이 달라진다. 새 사업이면 'DRAFT' */
   status: ProjectStatus
+  /** 전체 부서(사용 중지 포함) */
+  departments: Department[]
+  /** 저장되어 있는 발주부서. 새 사업이면 null */
+  savedDepartmentId?: Id | null
+  /** 발주부서를 바꿀 수 없는 사람이면 그 이유(부서관리자) */
+  departmentLockedReason?: string
   /** 저장 중이면 true(전부 비활성) */
   busy?: boolean
 }
 
-export function ProjectBasicFields({ value, onChange, errors, status, busy = false }: ProjectBasicFieldsProps) {
+export function ProjectBasicFields({
+  value,
+  onChange,
+  errors,
+  status,
+  departments,
+  savedDepartmentId = null,
+  departmentLockedReason,
+  busy = false,
+}: ProjectBasicFieldsProps) {
   function set<K extends ProjectFormField>(field: K, next: ProjectFormValue[K]) {
     onChange({ ...value, [field]: next })
   }
@@ -30,12 +45,18 @@ export function ProjectBasicFields({ value, onChange, errors, status, busy = fal
       <Field label="사업번호" required={status === 'DRAFT'} error={errors.code} hint={hint('code', '예: 2027-001. 다른 사업과 겹치지 않아야 합니다.')}>
         <TextInput value={value.code} onChange={(v) => set('code', v)} disabled={locked('code')} maxLength={30} />
       </Field>
-      <Field label="발주부서" hint={hint('department')}>
-        <TextInput
-          value={value.department}
-          onChange={(v) => set('department', v)}
-          disabled={locked('department')}
-          maxLength={100}
+      <Field
+        label="발주부서"
+        required={status === 'DRAFT' && departmentLockedReason === undefined}
+        error={errors.departmentId}
+        hint={hint('departmentId', departmentLockedReason ?? '이 부서의 부서관리자가 사업을 관리할 수 있습니다.')}
+      >
+        <Select
+          value={value.departmentId === null ? '' : String(value.departmentId)}
+          onChange={(v) => set('departmentId', Number(v))}
+          options={departmentOptions(departments, savedDepartmentId ?? value.departmentId)}
+          placeholder="부서를 선택하세요"
+          disabled={locked('departmentId') || departmentLockedReason !== undefined}
         />
       </Field>
       <Field

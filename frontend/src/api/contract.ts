@@ -10,6 +10,9 @@
  * - "누가 호출했는가"는 인자로 받지 않는다. 로그인 세션에서 정해진다(실제 API의 쿠키와 같다).
  * - 권한과 업무 규칙(AGENTS.md 5장)은 구현 쪽에서 검사하고, 어기면 ApiError를 던진다.
  *   화면에서 버튼을 숨겼더라도 구현은 반드시 다시 검사한다.
+ * - 관리자용 API는 전체관리자(ADMIN)와 부서관리자(DEPT_ADMIN)가 함께 쓴다. 부서관리자는 소속 부서의
+ *   사업만 다룰 수 있고, 다른 부서의 사업과 그에 딸린 자료(업체, 제안서, 위원, 평가, 변경 요청, 결과)는
+ *   없는 것과 똑같이 ApiError('NOT_FOUND')로 응답한다. "전체관리자만"이라고 적은 것은 부서관리자에게 FORBIDDEN이다.
  * - 평가위원용 응답에는 다른 위원의 점수, 집계, 순위, 입찰가격을 넣지 않는다.
  */
 
@@ -20,10 +23,13 @@ import type {
   ChangeRequest,
   ChangeRequestStatus,
   Criterion,
+  Department,
   EvalType,
   Evaluation,
   EvaluationStatus,
+  EvaluatorMail,
   EvaluatorType,
+  GradeInputMode,
   GradeLevel,
   Id,
   IsoDateTime,
@@ -49,6 +55,7 @@ import type {
   Role,
   Score,
   ScoreChange,
+  ScoringMethod,
   User,
   Vendor,
 } from '../domain/types'
@@ -101,6 +108,9 @@ export interface SessionUser {
   name: string
   role: Role
   evaluatorType: EvaluatorType | null
+  /** 부서관리자만 값이 있다. */
+  departmentId: Id | null
+  departmentName: string | null
   mustChangePassword: boolean
 }
 
@@ -110,6 +120,7 @@ export interface AuthApi {
   logout(): Promise<void>
   /** 로그인하지 않았으면 null */
   me(): Promise<SessionUser | null>
+  /** 지금 로그인은 이어지고, 옛 비밀번호로 연 같은 계정의 다른 로그인은 끊긴다. */
   changePassword(currentPassword: string, newPassword: string): Promise<SessionUser>
 }
 
@@ -122,6 +133,8 @@ export interface UserInput {
   name: string
   role: Role
   evaluatorType: EvaluatorType | null
+  /** DEPT_ADMIN은 필수. EVALUATOR는 null이면 공용 위원. ADMIN은 null */
+  departmentId: Id | null
   affiliation: string | null
   position: string | null
   phone: string | null
@@ -134,6 +147,12 @@ export interface IssuedAccount {
   tempPassword: string
 }
 
+export interface UpdatedUser {
+  user: User
+  /** 관리 부서가 바뀌어 새로 발급한, 한 번만 보여주는 임시 비밀번호. 발급하지 않았으면 null */
+  tempPassword: string | null
+}
+
 export interface VendorInput {
   name: string
   businessNo: string | null
@@ -144,26 +163,50 @@ export interface VendorInput {
 }
 
 export interface AdminMasterApi {
+  /** 활성·비활성 모두, 이름순. 관리자는 누구나 볼 수 있다. */
+  listDepartments(): Promise<Department[]>
+  /** 전체관리자만. 이름은 겹칠 수 없다. */
+  createDepartment(input: { name: string }): Promise<Department>
+  /** 전체관리자만 */
+  updateDepartment(id: Id, input: { name: string; isActive: boolean }): Promise<Department>
+
+  /**
+   * 전체관리자: 전체. 부서관리자: 평가위원 중 공용 위원과 자기 부서 위원만(관리자 계정은 볼 수 없다).
+   */
   listUsers(filter?: { role?: Role }): Promise<User[]>
+  /**
+   * 전체관리자: 모든 역할을 등록한다. 부서관리자: 자기 부서의 평가위원만 등록하며 departmentId는 자기 부서로 정해진다.
+   * 사용하지 않는 부서에는 누구도 새 계정을 만들 수 없다(VALIDATION).
+   * 아래 수정, 비밀번호 초기화, 정지도 부서관리자는 자기 부서 위원에게만 할 수 있다(공용 위원은 FORBIDDEN).
+   */
   createUser(input: UserInput): Promise<IssuedAccount>
-  updateUser(id: Id, input: Omit<UserInput, 'loginId' | 'role'>): Promise<User>
+  /**
+   * 위원의 관리 부서는 전체관리자만 바꾼다. 다른 부서의 사업에 배정된 기록(제외된 배정 포함)이 있으면
+   * 그 부서 소속으로 바꿀 수 없다(CONFLICT). 공용(null)으로 바꾸는 것은 언제나 된다.
+   * 위원의 관리 부서가 실제로 바뀌면(공용으로, 공용에서 바꾸는 것 포함) 비밀번호 초기화(resetPassword)와 똑같이
+   * 새 임시 비밀번호를 발급하고 열려 있던 로그인을 끊는다. 이전 부서의 관리자가 알던 비밀번호를 쓸 수 없게 하기 위해서다.
+   * 관리 부서가 그대로이거나, 부서관리자의 소속 부서를 바꾸거나, SSO 계정이면 비밀번호와 로그인을 건드리지 않는다.
+   */
+  updateUser(id: Id, input: Omit<UserInput, 'loginId' | 'role'>): Promise<UpdatedUser>
+  /** 새 임시 비밀번호를 발급하고 첫 로그인 때 바꾸게 한다. 옛 비밀번호로 연 로그인은 끊긴다. SSO 계정은 CONFLICT */
   resetPassword(id: Id): Promise<IssuedAccount>
   setUserActive(id: Id, isActive: boolean): Promise<User>
 
   listVendors(): Promise<Vendor[]>
   createVendor(input: VendorInput): Promise<Vendor>
+  /** 전체관리자만(여러 부서가 함께 쓰는 자료다). 등록은 부서관리자도 할 수 있다. */
   updateVendor(id: Id, input: VendorInput): Promise<Vendor>
 
   /** 종류별 전체 버전. 최신 버전부터. */
-  listPledgeTemplates(): Promise<PledgeTemplate[]>
-  /** 새 버전을 추가하고 그 버전을 현재 버전으로 삼는다. */
+  listPledgeTemplates(): Promise<(PledgeTemplate & { createdByName: string })[]>
+  /** 전체관리자만. 새 버전을 추가하고 그 버전을 현재 버전으로 삼는다. */
   createPledgeTemplateVersion(
     pledgeType: PledgeType,
     input: { title: string; body: string },
   ): Promise<PledgeTemplate>
 
   listPriceFormulaTemplates(): Promise<PriceFormulaTemplate[]>
-  /** id가 없으면 새로 만든다. 기본 제공 산식(isBuiltin)은 수정할 수 없다. */
+  /** id가 없으면 새로 만든다. 기본 제공 산식(isBuiltin)은 수정할 수 없다. 부서관리자는 본인이 만든 것만 수정·삭제한다. */
   savePriceFormulaTemplate(input: {
     id?: Id
     name: string
@@ -178,6 +221,7 @@ export interface AdminMasterApi {
 
 export interface ProjectSummary {
   project: Project
+  departmentName: string
   vendorCount: number
   /** 제외되지 않은 위원 수 */
   evaluatorCount: number
@@ -190,7 +234,11 @@ export interface ProjectSummary {
 export interface ProjectBasicInput {
   code: string
   name: string
-  department: string | null
+  /**
+   * 부서관리자가 등록하면 자기 부서여야 한다. 등록 뒤에는 전체관리자만, 준비 상태에서만 바꿀 수 있다.
+   * 새 부서에서 쓸 수 없는 위원(다른 부서 소속)이 배정되어 있으면 바꿀 수 없다(CONFLICT).
+   */
+  departmentId: Id
   description: string | null
   budgetAmount: number | null
   estimatedPrice: number | null
@@ -206,6 +254,8 @@ export interface CriterionInput {
   description: string | null
   /** 하위 항목이 있으면 null */
   maxScore: number | null
+  /** 정성 최하위 문항은 필수, 그 밖에는 null */
+  scoringMethod: ScoringMethod | null
   /** 세부항목. 2단까지만 허용한다. */
   children?: Omit<CriterionInput, 'children'>[]
 }
@@ -214,6 +264,18 @@ export interface GradeLevelInput {
   id?: Id
   label: string
   ratio: number
+}
+
+/** 평가등급과 등급 점수를 한 번에 저장한다. */
+export interface GradeSettingsInput {
+  mode: GradeInputMode
+  /** 높은 등급부터. mode가 RATIO면 비율이 앞 등급보다 높을 수 없다(같은 것은 된다). */
+  levels: GradeLevelInput[]
+  /**
+   * mode가 SCORE일 때만 쓴다. 입력 방식이 GRADE인 문항 전부에 대해, levels와 같은 순서로 등급별 점수를 적는다.
+   * 점수는 0 이상 배점 이하, 소수 둘째 자리까지이고 앞 등급보다 높을 수 없다.
+   */
+  scores: { criterionId: Id; scores: number[] }[]
 }
 
 /** A-04 평가기준 화면이 한 번에 읽는 묶음 */
@@ -233,17 +295,21 @@ export interface AdminProjectApi {
   /**
    * OPEN에서는 evalAt, evalPlace, estimatedPrice, budgetAmount만 바꿀 수 있다
    * (그 밖의 필드가 달라져 있으면 ApiError('CONFLICT')). CONFIRMED에서는 바꿀 수 없다.
-   * 금액은 1 이상이어야 한다.
+   * 금액은 1 이상이어야 한다. OPEN에서 금액이 바뀌면 reason이 필수이며 접속·변경 기록에 남는다.
    */
-  updateProject(projectId: Id, input: ProjectBasicInput): Promise<Project>
+  updateProject(projectId: Id, input: ProjectBasicInput, reason?: string): Promise<Project>
 
   getCriteria(projectId: Id): Promise<CriteriaBundle>
-  /** 평가항목 전체를 바꿔 넣는다. DRAFT에서만. */
+  /**
+   * 평가항목 전체를 바꿔 넣는다. DRAFT에서만. 문항별 입력 방식도 여기서 저장한다.
+   * 남아 있는 문항의 gradeScores는 유지하되, 입력 방식이 DIRECT가 되거나 점수가 새 배점을 넘으면 null로 비운다(다시 정해야 한다).
+   * 저장된 정량점수나 직접 입력한 가격점수보다 배점을 낮출 수 없다.
+   */
   saveCriteria(projectId: Id, items: CriterionInput[]): Promise<CriteriaBundle>
   /** DRAFT에서만. */
-  saveGradeLevels(projectId: Id, items: GradeLevelInput[]): Promise<CriteriaBundle>
-  /** 가격 산식을 뺀 집계 설정. DRAFT에서만. */
-  saveSettings(projectId: Id, settings: Omit<ProjectSettings, 'priceFormula'>): Promise<Project>
+  saveGradeLevels(projectId: Id, input: GradeSettingsInput): Promise<CriteriaBundle>
+  /** 가격 산식과 등급 점수 방식을 뺀 집계 설정. DRAFT에서만. */
+  saveSettings(projectId: Id, settings: Omit<ProjectSettings, 'priceFormula' | 'gradeInputMode'>): Promise<Project>
   /**
    * 가격 산식 저장(docs/05-price-formula.md 5.6).
    * - 구현은 domain/priceFormula의 validatePriceFormula로 다시 검사하고, 오류가 있으면 ApiError('VALIDATION').
@@ -261,7 +327,10 @@ export interface AdminProjectApi {
   checkOpen(projectId: Id): Promise<CheckItem[]>
   /** 점검을 통과하지 못하면 ApiError('CHECK_FAILED') */
   openProject(projectId: Id): Promise<Project>
-  /** 입력된 평가가 하나도 없을 때만 */
+  /**
+   * 점수나 의견이 입력된 평가가 하나도 없을 때만. 내용이 빈 평가표 행은 함께 지운다.
+   * 업체 구성이 바뀔 수 있으므로 유효한 이해충돌 확인서를 무효로 하고 다시 받는다.
+   */
   cancelOpen(projectId: Id): Promise<Project>
 }
 
@@ -284,6 +353,12 @@ export interface ProjectEvaluatorView {
   pledgeState: PledgeState
   /** 유효한 서약(초기화되지 않은 것) */
   pledges: Pledge[]
+}
+
+export interface EvaluatorMailView {
+  mail: EvaluatorMail
+  evaluatorName: string
+  sentByName: string
 }
 
 export interface BaseScoresView {
@@ -333,7 +408,10 @@ export interface AdminParticipantApi {
   openProposal(proposalId: Id): Promise<{ url: string; fileName: string; mimeType: string }>
 
   listProjectEvaluators(projectId: Id): Promise<ProjectEvaluatorView[]>
-  /** DRAFT, OPEN에서 가능 */
+  /**
+   * DRAFT, OPEN에서 가능. 공용 위원과 그 사업의 발주부서 소속 위원만 배정할 수 있다(전체관리자도 같다. VALIDATION).
+   * 화면은 domain/types의 canEvaluateFor로 후보를 거른다.
+   */
   assignEvaluator(projectId: Id, userId: Id): Promise<ProjectEvaluatorView>
   /** DRAFT에서만 */
   unassignEvaluator(projectEvaluatorId: Id): Promise<void>
@@ -343,12 +421,26 @@ export interface AdminParticipantApi {
   /** 유효한 서약을 모두 무효로 하고 다시 받게 한다. 최종제출 전에만. */
   resetPledges(projectEvaluatorId: Id): Promise<ProjectEvaluatorView>
 
+  /**
+   * 평가위원 안내 메일(선택 기능). OPEN에서만. 제외된 위원과 이메일이 없는 위원에게는 보낼 수 없다(VALIDATION, 한 통도 보내지 않는다).
+   * subject와 body의 치환 자리({성명} 등)는 구현이 domain/mailTemplate의 renderMail로 위원마다 채운다.
+   * 모르는 이름이나 괄호가 맞지 않는 자리가 있으면 VALIDATION(domain/mailRules의 mailTemplateProblems).
+   * 링크는 로그인이 필요한 평가 화면 주소다. 비밀번호, 업체명, 입찰가격은 넣지 않는다.
+   * 프로토타입은 보내지 않고 SIMULATED로 기록만 한다.
+   */
+  sendEvaluatorMail(
+    projectId: Id,
+    input: { projectEvaluatorIds: Id[]; subject: string; body: string; appBaseUrl: string },
+  ): Promise<EvaluatorMailView[]>
+  /** 최신부터 */
+  listEvaluatorMails(projectId: Id): Promise<EvaluatorMailView[]>
+
   getBaseScores(projectId: Id): Promise<BaseScoresView>
-  /** CONFIRMED에서는 불가 */
+  /** CONFIRMED에서는 불가. 사업의 소수점 자릿수까지만 받는다. score가 null이면 지운다. */
   saveQuantScore(
     projectVendorId: Id,
     criterionId: Id,
-    input: { score: number; basis: string | null },
+    input: { score: number | null; basis: string | null },
   ): Promise<BaseScoresView>
   /** CONFIRMED에서는 불가. null이면 지운다. */
   saveBidPrice(projectVendorId: Id, bidPrice: number | null): Promise<BaseScoresView>
@@ -375,7 +467,7 @@ export interface ProgressRow {
   cells: {
     projectVendorId: Id
     state: ProgressCellState
-    /** 입력한 정성 항목 수 */
+    /** 입력한 정성 항목 수. 종합의견은 세지 않는다. */
     filled: number
     /** 전체 정성 항목 수 */
     total: number
@@ -422,6 +514,8 @@ export interface ResultsView {
   versions: ResultVersion[]
   /** 집계표의 칸을 눌렀을 때 평가표를 열기 위한 대응표(제출된 평가만) */
   evaluationIndex: { projectEvaluatorId: Id; projectVendorId: Id; evaluationId: Id }[]
+  /** versions의 확정자·취소자 이름 */
+  userNames: Record<Id, string>
 }
 
 /** 확정할 때 관리자가 지정하는 조정. 동점 순위 지정과 협상적격 조정에 쓴다. */
@@ -480,7 +574,7 @@ export interface ChangeRequestView {
 }
 
 export interface ChangeRequestApi {
-  /** 관리자: 조건에 맞는 전체. 평가위원: 본인 평가에 대한 것만. */
+  /** 관리자: 조건에 맞는 전체. 평가위원: 본인 평가에 대한 것만(제외된 사업의 것은 빼고). */
   listChangeRequests(filter?: {
     projectId?: Id
     status?: ChangeRequestStatus
@@ -509,6 +603,7 @@ export type ReportFormat = 'PDF' | 'XLSX'
 /** 평가집계표와 결과보고서에 필요한 자료 묶음 */
 export interface ReportData {
   project: Project
+  departmentName: string
   criteria: Criterion[]
   gradeLevels: GradeLevel[]
   evaluators: { projectEvaluatorId: Id; name: string; affiliation: string | null; evaluatorType: EvaluatorType | null; status: ParticipationStatus }[]
@@ -538,9 +633,12 @@ export interface AdminReportApi {
     filter?: { projectEvaluatorId?: Id; projectVendorId?: Id },
   ): Promise<EvaluationSheet[]>
   getReportData(projectId: Id): Promise<ReportData>
-  /** 출력한 사실을 기록한다. 내려받기 직전에 부른다. */
+  /** 출력한 사실을 기록한다. 내려받기 직전에 부른다. 평가위원은 최종제출한 본인 평가표(EVALUATION_SHEET)만. */
   logExport(projectId: Id, kind: ReportKind, format: ReportFormat): Promise<void>
 
+  /** 접속·변경 기록을 내려받은 사실을 기록한다. 전체관리자만. */
+  logAuditExport(): Promise<void>
+  /** 전체관리자만 */
   listAuditLogs(filter?: {
     projectId?: Id
     actorId?: Id
@@ -566,12 +664,12 @@ export interface MyProjectCard {
   /**
    * 지금 해야 할 일.
    * PLEDGE: 서약 필요 / CONFLICT_HOLD: 이해충돌 신고 후 담당자 확인 대기 /
-   * EVALUATE: 평가 입력 중 / REVIEW: 전 항목 입력 완료, 제출 전 /
+   * EVALUATE: 평가 입력 중 / REVIEW: 전 항목과 필수 종합의견 입력 완료, 제출 전 /
    * DONE: 제출 완료 / REEVALUATE: 변경 요청이 승인되어 다시 평가 / EXCLUDED: 제외됨
    */
   step: EvaluatorStep
   vendorCount: number
-  /** 모든 정성 항목을 입력한 업체 수 */
+  /** 모든 정성 항목과, 필수이면 종합의견까지 입력한 업체 수 */
   completedVendorCount: number
   submittedAt: IsoDateTime | null
 }
@@ -582,12 +680,12 @@ export interface MyProjectView {
     id: Id
     code: string
     name: string
-    department: string | null
+    departmentName: string
     description: string | null
     evalAt: IsoDateTime | null
     evalPlace: string | null
     status: ProjectStatus
-    scoringMethod: Project['scoringMethod']
+    gradeInputMode: GradeInputMode
     commentRequired: boolean
     decimalPlaces: number
   }
@@ -611,7 +709,7 @@ export interface MyProjectView {
   qualMax: number
   /** 내 평가. 아직 입력하지 않은 업체는 없다. */
   evaluations: (Evaluation & { scores: Score[] })[]
-  /** 내 평가에 대한 변경 요청 */
+  /** 내 평가에 대한 변경 요청. 제외되었으면 빈 배열 */
   changeRequests: ChangeRequestView[]
 }
 
@@ -619,17 +717,18 @@ export interface EvaluatorApi {
   listMyProjects(): Promise<MyProjectCard[]>
   getMyProject(projectId: Id): Promise<MyProjectView>
   /**
+   * templateId는 위원이 읽은 양식이다. 그 사이 새 양식이 등록되었으면 ApiError('CONFLICT').
    * signerName이 계정의 성명과 다르면 ApiError('VALIDATION').
    * CONFLICT 양식은 hasConflict가 필수이고, true면 conflictDetail도 필수다.
    */
   signPledge(
     projectId: Id,
     pledgeType: PledgeType,
-    input: { signerName: string; hasConflict?: boolean; conflictDetail?: string | null },
+    input: { templateId: Id; signerName: string; hasConflict?: boolean; conflictDetail?: string | null },
   ): Promise<MyProjectView>
   /**
    * 항목 점수 임시저장. 서약을 마친 뒤에만, 평가가 DRAFT 또는 REOPENED일 때만.
-   * 등급 방식이면 gradeLevelId를, 직접 입력 방식이면 score를 준다.
+   * 문항의 scoringMethod가 GRADE면 gradeLevelId를, DIRECT면 score를 준다.
    * 둘 다 null이면 그 항목의 입력을 지운다.
    */
   saveScore(

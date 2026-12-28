@@ -1,11 +1,12 @@
-/** A-06 평가위원: 위원 배정, 제외·복구, 서약 상태, 서약 초기화 */
+/** A-06 평가위원: 위원 배정, 제외·복구, 서약 상태, 서약 초기화, 안내 메일(선택) */
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../../api'
 import type { ProjectEvaluatorView } from '../../../api'
 import { paths, useProjectContext } from '../../../app'
-import { LABELS } from '../../../domain/types'
+import { canEvaluateFor, LABELS } from '../../../domain/types'
 import type { Id, Project } from '../../../domain/types'
+import { EvaluatorMailCard } from '../../../features/mail/EvaluatorMailCard'
 import { useApiQuery, useRunAction } from '../../../hooks'
 import {
   Badge,
@@ -30,7 +31,12 @@ export default function EvaluatorsTab() {
   const query = useApiQuery(() => api.listProjectEvaluators(project.id), [project.id])
   return (
     <QueryView query={query} loadingLabel="평가위원을 불러오는 중입니다">
-      {(rows) => <EvaluatorsContent project={project} rows={rows} />}
+      {(rows) => (
+        <div className="stack">
+          <EvaluatorsContent project={project} departmentName={summary.departmentName} rows={rows} />
+          <EvaluatorMailCard project={project} departmentName={summary.departmentName} rows={rows} />
+        </div>
+      )}
     </QueryView>
   )
 }
@@ -43,7 +49,13 @@ function resetBlockedReason(row: ProjectEvaluatorView, confirmed: boolean): stri
   return undefined
 }
 
-function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectEvaluatorView[] }) {
+interface EvaluatorsContentProps {
+  project: Project
+  departmentName: string
+  rows: ProjectEvaluatorView[]
+}
+
+function EvaluatorsContent({ project, departmentName, rows }: EvaluatorsContentProps) {
   const confirm = useConfirm()
   const { run, pending } = useRunAction()
 
@@ -138,11 +150,12 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
     },
     {
       key: 'affiliation',
-      header: '소속',
+      header: '소속·이메일',
       render: (row) => (
         <>
           {row.user.affiliation ?? '-'}
           {row.user.position && <span className="setup-sub">{row.user.position}</span>}
+          <span className="setup-sub">{row.user.email ?? '이메일 없음'}</span>
         </>
       ),
     },
@@ -154,7 +167,7 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
           <StatusBadge kind="pledgeState" value={row.pledgeState} />
           {row.pledges.map((pledge) => (
             <span key={pledge.id} className="setup-sub">
-              {LABELS.pledgeType[pledge.pledgeType]} {formatDateTime(pledge.signedAt)}
+              {LABELS.pledgeType[pledge.pledgeType]} <span className="setup-nowrap">{formatDateTime(pledge.signedAt)}</span>
               {pledge.pledgeType === 'CONFLICT' && pledge.hasConflict === false && ' · 해당 없음'}
             </span>
           ))}
@@ -197,6 +210,7 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
             {row.projectEvaluator.status === 'ACTIVE' ? (
               <Button
                 size="sm"
+                variant="danger"
                 onClick={() => void exclude(row)}
                 disabled={confirmed || pending}
                 title={confirmedReason}
@@ -292,7 +306,8 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
       >
         <div className="stack">
           <AssignForm
-            projectId={project.id}
+            project={project}
+            departmentName={departmentName}
             assignedUserIds={rows.map((row) => row.user.id)}
             lockedReason={confirmedReason}
           />
@@ -310,7 +325,7 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
           />
           <p className="setup-reason">
             서약 초기화는 서약서를 제출했고 아직 최종제출하지 않은 위원에게만 할 수 있습니다. 배정 취소는 준비 상태에서 서약
-            기록이 없는 위원에게만 할 수 있고, 그 밖에는 사유를 적어 제외합니다.
+            기록과 안내 메일 기록이 없는 위원에게만 할 수 있고, 그 밖에는 사유를 적어 제외합니다.
           </p>
         </div>
       </Card>
@@ -319,20 +334,23 @@ function EvaluatorsContent({ project, rows }: { project: Project; rows: ProjectE
 }
 
 interface AssignFormProps {
-  projectId: Id
+  project: Project
+  departmentName: string
   assignedUserIds: Id[]
   /** 배정할 수 없는 상태면 그 이유 */
   lockedReason: string | undefined
 }
 
-/** 등록된 평가위원 계정 중에서 골라 이 사업에 배정한다. */
-function AssignForm({ projectId, assignedUserIds, lockedReason }: AssignFormProps) {
+/** 등록된 평가위원 계정 중에서 골라 이 사업에 배정한다. 공용 위원과 발주부서 위원만 배정할 수 있다. */
+function AssignForm({ project, departmentName, assignedUserIds, lockedReason }: AssignFormProps) {
   const users = useApiQuery(() => api.listUsers({ role: 'EVALUATOR' }), [])
   const { run, pending } = useRunAction()
   const [selected, setSelected] = useState('')
 
   const locked = lockedReason !== undefined
-  const candidates = (users.data ?? []).filter((user) => !assignedUserIds.includes(user.id))
+  const candidates = (users.data ?? []).filter(
+    (user) => !assignedUserIds.includes(user.id) && canEvaluateFor(user, project.departmentId),
+  )
   const options = candidates.map((user) => ({
     value: String(user.id),
     label:
@@ -349,7 +367,7 @@ function AssignForm({ projectId, assignedUserIds, lockedReason }: AssignFormProp
   async function assign() {
     if (value === '') return
     const user = candidates.find((item) => String(item.id) === value)
-    const result = await run(() => api.assignEvaluator(projectId, Number(value)), {
+    const result = await run(() => api.assignEvaluator(project.id, Number(value)), {
       successMessage: user ? `${user.name} 위원을 배정했습니다.` : '평가위원을 배정했습니다.',
     })
     if (result.ok) setSelected('')
@@ -362,6 +380,7 @@ function AssignForm({ projectId, assignedUserIds, lockedReason }: AssignFormProp
   ) : (
     <>
       {users.data !== undefined && selectable.length === 0 && '배정할 수 있는 평가위원이 없습니다. '}
+      여러 부서가 함께 쓰는 공용 위원과 발주부서({departmentName}) 위원만 나옵니다.{' '}
       목록에 없는 위원은 <Link to={paths.admin.evaluators}>평가위원 관리</Link>에서 먼저 등록합니다.
     </>
   )

@@ -3,13 +3,14 @@
  * 화면 입력값(문자열, datetime-local) ↔ API 입력(ProjectBasicInput)을 오간다.
  */
 import type { ProjectBasicInput } from '../../api'
-import type { Project, ProjectStatus } from '../../domain/types'
+import type { Department, Id, Project, ProjectStatus } from '../../domain/types'
 import { isoToKstInput, kstInputToIso } from '../../ui'
 
 export interface ProjectFormValue {
   code: string
   name: string
-  department: string
+  /** 발주부서. 아직 고르지 않았으면 null */
+  departmentId: Id | null
   description: string
   budgetAmount: number | null
   estimatedPrice: number | null
@@ -24,7 +25,7 @@ export type ProjectFormErrors = Partial<Record<ProjectFormField, string>>
 export const EMPTY_PROJECT_FORM: ProjectFormValue = {
   code: '',
   name: '',
-  department: '',
+  departmentId: null,
   description: '',
   budgetAmount: null,
   estimatedPrice: null,
@@ -36,7 +37,7 @@ export function formFromProject(project: Project): ProjectFormValue {
   return {
     code: project.code,
     name: project.name,
-    department: project.department ?? '',
+    departmentId: project.departmentId,
     description: project.description ?? '',
     budgetAmount: project.budgetAmount,
     estimatedPrice: project.estimatedPrice,
@@ -54,7 +55,8 @@ export function formToInput(form: ProjectFormValue): ProjectBasicInput {
   return {
     code: form.code.trim(),
     name: form.name.trim(),
-    department: textOrNull(form.department),
+    // 고르지 않은 채로는 저장하지 않는다(validateProjectForm). 0번 부서는 없으므로 API도 거부한다.
+    departmentId: form.departmentId ?? 0,
     description: textOrNull(form.description),
     budgetAmount: form.budgetAmount,
     estimatedPrice: form.estimatedPrice,
@@ -68,6 +70,7 @@ export function validateProjectForm(form: ProjectFormValue): ProjectFormErrors {
   const errors: ProjectFormErrors = {}
   if (form.code.trim() === '') errors.code = '사업번호를 입력해 주세요.'
   if (form.name.trim() === '') errors.name = '사업명을 입력해 주세요.'
+  if (form.departmentId === null) errors.departmentId = '발주부서를 선택해 주세요.'
   if (form.budgetAmount !== null && form.budgetAmount < 1) {
     errors.budgetAmount = '사업예산은 1원 이상으로 입력해 주세요. 정하지 않았으면 비워 둡니다.'
   }
@@ -87,7 +90,7 @@ export function isSameForm(a: ProjectFormValue, b: ProjectFormValue): boolean {
   return (
     x.code === y.code &&
     x.name === y.name &&
-    x.department === y.department &&
+    x.departmentId === y.departmentId &&
     x.description === y.description &&
     x.budgetAmount === y.budgetAmount &&
     x.estimatedPrice === y.estimatedPrice &&
@@ -122,6 +125,13 @@ export const OPEN_LOCK_HINT = '평가중에는 바꿀 수 없습니다.'
 export function fieldHint(status: ProjectStatus, field: ProjectFormField, normal?: string): string | undefined {
   if (!isFieldLocked(status, field)) return normal
   return status === 'OPEN' ? OPEN_LOCK_HINT : undefined
+}
+
+/** 발주부서 입력란의 선택지. 사용 중인 부서와, 이미 이 사업에 정해진 부서(사용 중지되었어도 그대로 둘 수 있다) */
+export function departmentOptions(departments: Department[], currentId: Id | null): { value: string; label: string }[] {
+  return departments
+    .filter((row) => row.isActive || row.id === currentId)
+    .map((row) => ({ value: String(row.id), label: row.isActive ? row.name : `${row.name} (사용 중지)` }))
 }
 
 /**

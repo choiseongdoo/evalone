@@ -10,9 +10,10 @@ import { api } from '../../api'
 import type { BaseScoresView } from '../../api'
 import { paths } from '../../app'
 import { computePriceScores } from '../../domain/priceFormula'
+import { manualPriceScoreOf } from '../../domain/scoring'
 import { LABELS } from '../../domain/types'
 import type { Id, PriceCalcTrace } from '../../domain/types'
-import { useRunAction } from '../../hooks'
+import { notifyDataChanged, useRunAction, useUnsavedChanges } from '../../hooks'
 import {
   Badge,
   Button,
@@ -28,6 +29,8 @@ import {
   TableScroll,
   TextInput,
 } from '../../ui'
+import { decimalsOf } from './criteriaModel'
+import { DraftConflictNotice } from './DraftConflictNotice'
 import { branchLabel } from './formulaEditorModel'
 import { FormulaSummary } from './FormulaSummary'
 import { PriceFormulaViewModal } from './PriceFormulaViewModal'
@@ -41,6 +44,10 @@ export interface PriceScoresCardProps {
   locked: boolean
 }
 
+interface BidCell {
+  bidPrice: number | null
+}
+
 interface ManualCell {
   score: number | null
   basis: string
@@ -52,10 +59,19 @@ interface RowResult {
   trace: PriceCalcTrace | null
 }
 
-function decimalsOf(value: number): number {
-  const text = String(value)
-  const dot = text.indexOf('.')
-  return dot < 0 ? 0 : text.length - dot - 1
+/** 업체마다 저장된 입찰가격 */
+function bidRows(view: BaseScoresView): Record<string, BidCell> {
+  return Object.fromEntries(view.vendors.map(({ projectVendor }) => [projectVendor.id, { bidPrice: projectVendor.bidPrice }]))
+}
+
+/** 업체마다 저장된 가격점수와 산정 근거(직접 입력 방식) */
+function manualRows(view: BaseScoresView): Record<string, ManualCell> {
+  return Object.fromEntries(
+    view.vendors.map(({ projectVendor }) => [
+      projectVendor.id,
+      { score: projectVendor.manualPriceScore, basis: projectVendor.manualPriceBasis ?? '' },
+    ]),
+  )
 }
 
 /** 단위(천원)를 잘못 넣은 것으로 의심되는 입찰가격인지 */
@@ -73,8 +89,8 @@ function unitWarning(bidPrice: number | null, estimatedPrice: number | null): st
 export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
   const { project, priceCriterion, vendors } = view
   const formula = project.priceFormula
-  const bidEdits = useEdits<number | null>()
-  const manualEdits = useEdits<ManualCell>()
+  const bidEdits = useEdits(view, bidRows)
+  const manualEdits = useEdits(view, manualRows)
   const { run, pending } = useRunAction()
   const [openTraces, setOpenTraces] = useState<Set<Id>>(() => new Set())
   const [viewOpen, setViewOpen] = useState(false)
@@ -82,13 +98,19 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
   const priceMax = priceCriterion?.maxScore ?? 0
   const manual = formula?.mode === 'MANUAL'
   const bidDirty = bidEdits.keys.length > 0
+  const changedBids = vendors.filter((vendor) => bidEdits.has(String(vendor.projectVendor.id)))
+  const changedManual = manual ? vendors.filter((vendor) => manualEdits.has(String(vendor.projectVendor.id))) : []
+  const changeCount = changedBids.length + changedManual.length
+  useUnsavedChanges(changeCount > 0 && !locked && priceCriterion !== null)
 
   const currentBid = (vendor: BaseScoresView['vendors'][number]): number | null =>
-    bidEdits.get(String(vendor.projectVendor.id), vendor.projectVendor.bidPrice)
+    bidEdits.get(String(vendor.projectVendor.id)).bidPrice
 
-  // 저장하지 않은 입찰가격이 있으면, 화면에 입력된 값으로 가격점수를 미리 계산해 보여준다.
+  // 화면의 입찰가격이 읽은 자료와 다르면(저장하지 않았거나, 저장하고 아직 다시 읽지 않았으면) 화면의 값으로 가격점수를 계산한다.
   const preview = useMemo(() => {
-    if (!bidDirty || formula === null || formula.mode !== 'FORMULA' || priceCriterion === null) return null
+    const bidOf = (vendor: BaseScoresView['vendors'][number]) => bidEdits.get(String(vendor.projectVendor.id)).bidPrice
+    if (vendors.every((vendor) => bidOf(vendor) === vendor.projectVendor.bidPrice)) return null
+    if (formula === null || formula.mode !== 'FORMULA' || priceCriterion === null) return null
     const active = vendors.filter((vendor) => vendor.projectVendor.status === 'ACTIVE')
     const results = computePriceScores(formula, {
       maxScore: priceCriterion.maxScore ?? 0,
@@ -97,13 +119,13 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
       bids: active.map((vendor) => ({
         key: vendor.projectVendor.id,
         label: vendor.vendorName,
-        bidPrice: bidEdits.get(String(vendor.projectVendor.id), vendor.projectVendor.bidPrice),
+        bidPrice: bidOf(vendor),
       })),
       decimalPlaces: project.decimalPlaces,
       roundingMode: project.roundingMode,
     })
     return new Map<Id, RowResult>(results.map((row) => [row.key, { score: row.score, error: row.error, trace: row.trace }]))
-  }, [bidDirty, bidEdits, formula, priceCriterion, vendors, project])
+  }, [bidEdits, formula, priceCriterion, vendors, project])
 
   if (priceCriterion === null) {
     return (
@@ -117,51 +139,60 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
     )
   }
 
-  function savedManual(vendor: BaseScoresView['vendors'][number]): ManualCell {
-    return { score: vendor.projectVendor.manualPriceScore, basis: vendor.projectVendor.manualPriceBasis ?? '' }
-  }
   function bidError(bidPrice: number | null): string | undefined {
     return bidPrice !== null && bidPrice < 1 ? '입찰가격은 1원 이상이어야 합니다.' : undefined
   }
-  function manualError(cell: ManualCell): string | undefined {
+  /** 고친 칸은 저장할 수 있는 값인지, 고치지 않은 칸은 집계에 쓸 수 있는 값인지 본다. */
+  function manualError(cell: ManualCell, edited: boolean): string | undefined {
     if (cell.score === null) return undefined
+    if (!edited) return manualPriceScoreOf(cell.score, priceMax, project).error ?? undefined
     if (cell.score < 0 || cell.score > priceMax) return `0점 이상 ${formatNumber(priceMax, 2)}점 이하로 입력하세요.`
     if (decimalsOf(cell.score) > project.decimalPlaces) return `소수 ${project.decimalPlaces}자리까지만 입력하세요.`
     return undefined
   }
 
-  const changedBids = vendors.filter((vendor) => bidEdits.has(String(vendor.projectVendor.id)))
-  const changedManual = manual ? vendors.filter((vendor) => manualEdits.has(String(vendor.projectVendor.id))) : []
-  const changeCount = changedBids.length + changedManual.length
   const hasError =
     changedBids.some((vendor) => bidError(currentBid(vendor)) !== undefined) ||
-    changedManual.some(
-      (vendor) => manualError(manualEdits.get(String(vendor.projectVendor.id), savedManual(vendor))) !== undefined,
-    )
+    changedManual.some((vendor) => manualError(manualEdits.get(String(vendor.projectVendor.id)), true) !== undefined)
+
+  /** 고친 칸 가운데 그사이 다른 관리자가 저장한 칸의 이름 */
+  const conflictCells = vendors.flatMap((vendor) => {
+    const key = String(vendor.projectVendor.id)
+    return [
+      ...(bidEdits.conflicts.includes(key) ? [`${vendor.vendorName} 입찰가격`] : []),
+      ...(manual && manualEdits.conflicts.includes(key) ? [`${vendor.vendorName} 가격점수`] : []),
+    ]
+  })
 
   async function save() {
     if (changeCount === 0 || hasError) return
-    const doneBids: string[] = []
-    const doneManual: string[] = []
+    const savedBids: Record<string, BidCell> = {}
+    const savedManual: Record<string, ManualCell> = {}
+    bidEdits.begin(changedBids.map((vendor) => String(vendor.projectVendor.id)))
+    manualEdits.begin(changedManual.map((vendor) => String(vendor.projectVendor.id)))
     await run(
       async () => {
         try {
           for (const vendor of changedBids) {
             const key = String(vendor.projectVendor.id)
-            await api.saveBidPrice(vendor.projectVendor.id, currentBid(vendor))
-            doneBids.push(key)
+            const next = await api.saveBidPrice(vendor.projectVendor.id, currentBid(vendor))
+            savedBids[key] = bidRows(next)[key]
           }
           for (const vendor of changedManual) {
             const key = String(vendor.projectVendor.id)
-            const cell = manualEdits.get(key, savedManual(vendor))
+            const cell = manualEdits.get(key)
             const basis = cell.basis.trim()
-            await api.saveManualPriceScore(vendor.projectVendor.id, { score: cell.score, basis: basis === '' ? null : basis })
-            doneManual.push(key)
+            const next = await api.saveManualPriceScore(vendor.projectVendor.id, {
+              score: cell.score,
+              basis: basis === '' ? null : basis,
+            })
+            savedManual[key] = manualRows(next)[key]
           }
         } finally {
-          // 중간에 실패해도 저장된 칸은 편집 목록에서 빼고, 남은 칸의 입력은 그대로 둔다.
-          bidEdits.clear(doneBids)
-          manualEdits.clear(doneManual)
+          // 중간에 실패해도 저장된 칸은 저장한 값으로 두고, 남은 칸의 입력은 그대로 둔다.
+          bidEdits.finish(savedBids)
+          manualEdits.finish(savedManual)
+          notifyDataChanged()
         }
       },
       { successMessage: manual ? '입찰가격과 가격점수를 저장했습니다.' : '입찰가격을 저장했습니다.' },
@@ -240,6 +271,15 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
       }
     >
       <div className="stack">
+        {conflictCells.length > 0 && !locked && (
+          <DraftConflictNotice
+            cells={conflictCells}
+            onLoad={() => {
+              bidEdits.clear(bidEdits.conflicts)
+              if (manual) manualEdits.clear(manualEdits.conflicts)
+            }}
+          />
+        )}
         {formula === null ? (
           <Notice
             tone="warning"
@@ -275,7 +315,7 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
             계산하지 않습니다.
           </Notice>
         )}
-        {preview !== null && (
+        {preview !== null && bidDirty && (
           <Notice tone="warning">
             저장하지 않은 입찰가격으로 계산한 미리보기입니다. [입찰가격 저장]을 눌러야 집계에 반영됩니다.
           </Notice>
@@ -319,9 +359,11 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
                   const unit = excluded ? undefined : unitWarning(bid, project.estimatedPrice)
                   const result = resultOf(vendor)
                   const traceOpen = openTraces.has(id) && result.trace !== null && formula !== null
-                  const manualSaved = savedManual(vendor)
-                  const manualCell = manualEdits.get(key, manualSaved)
-                  const manualProblem = manualError(manualCell)
+                  const manualCell = manualEdits.get(key)
+                  const manualEdited = manualEdits.has(key)
+                  const manualProblem = manualError(manualCell, manualEdited)
+                  // 저장한 뒤에 사업의 소수점 자릿수를 줄였으면 집계에는 맞춘 점수가 들어간다.
+                  const manualRounded = manualEdited ? null : manualPriceScoreOf(manualCell.score, priceMax, project).score
 
                   return (
                     <Fragment key={id}>
@@ -339,7 +381,7 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
                             <MoneyInput
                               aria-label={`${vendor.vendorName} 입찰가격`}
                               value={bid}
-                              onChange={(value) => bidEdits.set(key, value, vendor.projectVendor.bidPrice)}
+                              onChange={(value) => bidEdits.set(key, { bidPrice: value })}
                               disabled={disabled}
                               invalid={bidProblem !== undefined}
                             />
@@ -362,7 +404,7 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
                                 <NumberInput
                                   aria-label={`${vendor.vendorName} 가격점수`}
                                   value={manualCell.score}
-                                  onChange={(score) => manualEdits.set(key, { ...manualCell, score }, manualSaved)}
+                                  onChange={(score) => manualEdits.set(key, { score })}
                                   min={0}
                                   max={priceMax}
                                   decimals={project.decimalPlaces}
@@ -375,6 +417,11 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
                                     {manualProblem}
                                   </div>
                                 )}
+                                {manualRounded !== null && manualRounded !== manualCell.score && (
+                                  <div className="crit-issue crit-issue--warning">
+                                    집계에는 {formatScore(manualRounded, project.decimalPlaces)}점으로 들어갑니다.
+                                  </div>
+                                )}
                                 {manualCell.score === null && (
                                   <div className="crit-issue crit-issue--warning">주의: 가격점수를 입력해야 결과를 확정할 수 있습니다.</div>
                                 )}
@@ -385,7 +432,7 @@ export function PriceScoresCard({ view, locked }: PriceScoresCardProps) {
                                 <TextInput
                                   aria-label={`${vendor.vendorName} 가격점수 산정 근거`}
                                   value={manualCell.basis}
-                                  onChange={(basis) => manualEdits.set(key, { ...manualCell, basis }, manualSaved)}
+                                  onChange={(basis) => manualEdits.set(key, { basis })}
                                   placeholder="산정 근거"
                                   maxLength={300}
                                   disabled={disabled}

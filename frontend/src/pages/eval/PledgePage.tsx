@@ -1,15 +1,16 @@
 /**
  * E-02 서약: 보안서약서와 이해충돌 확인서를 차례로 보여준다.
  * 문안을 끝까지 내려 읽어야 동의할 수 있고, 성명을 입력해 제출한다.
+ * 읽는 동안 양식이 바뀌었으면 바뀐 문안을 보여주고 처음부터 다시 읽게 한다(읽지 않은 문안에 동의한 것으로 남기지 않는다).
  * 이해충돌 "해당 있음"으로 제출하면 담당자가 확인할 때까지 다음 단계로 넘어가지 않는다.
  */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '../../api'
 import type { MyProjectView } from '../../api'
 import { useEvalProject } from '../../features/eval/evalContext'
 import '../../features/eval/eval.css'
 import { LABELS } from '../../domain/types'
-import type { PledgeTemplate, PledgeType } from '../../domain/types'
+import type { Id, PledgeTemplate, PledgeType } from '../../domain/types'
 import { useRunAction } from '../../hooks'
 import {
   BottomBar,
@@ -71,6 +72,10 @@ function ConflictHold({ view, reload }: { view: MyProjectView; reload: () => Pro
 
 interface PledgeFormProps {
   template: PledgeTemplate
+  /** 읽는 동안 새 양식으로 바뀌어 다시 보여주는 것이면 true */
+  replaced: boolean
+  /** 앞의 서약서에 이어서 나온 것이면 true. 처음 들어왔을 때는 false */
+  following: boolean
   /** 지금 몇 번째 서약서인지(1부터) */
   index: number
   total: number
@@ -78,11 +83,12 @@ interface PledgeFormProps {
   onSignerNameChange: (name: string) => void
 }
 
-function PledgeForm({ template, index, total, signerName, onSignerNameChange }: PledgeFormProps) {
-  const { projectId, setView } = useEvalProject()
+function PledgeForm({ template, replaced, following, index, total, signerName, onSignerNameChange }: PledgeFormProps) {
+  const { projectId, setView, reload } = useEvalProject()
   const { run, pending } = useRunAction()
   const confirm = useConfirm()
   const bodyRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const [read, setRead] = useState(false)
   const [agreed, setAgreed] = useState(false)
   const [choice, setChoice] = useState<ConflictChoice | null>(null)
@@ -97,6 +103,12 @@ function PledgeForm({ template, index, total, signerName, onSignerNameChange }: 
   }
   // 문안이 짧아 내릴 것이 없으면 처음부터 읽은 것으로 본다.
   useLayoutEffect(checkRead, [])
+  // 앞의 서약서를 보던 자리에 다른 문안이 나오면 맨 위부터 보이게 올리고, 새 문서임을 알 수 있게 제목으로 초점을 옮긴다.
+  useEffect(() => {
+    if (!following) return
+    titleRef.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [following])
 
   const todo: string[] = []
   if (!read) todo.push('서약서 문안을 끝까지 내려 읽어 주세요.')
@@ -120,20 +132,32 @@ function PledgeForm({ template, index, total, signerName, onSignerNameChange }: 
     const result = await run(
       () =>
         api.signPledge(projectId, template.pledgeType, {
+          templateId: template.id,
           signerName: signerName.trim(),
           ...(isConflict ? { hasConflict: choice === 'HAS', conflictDetail: choice === 'HAS' ? detail.trim() : null } : {}),
         }),
       { silentError: true, successMessage: `${LABELS.pledgeType[template.pledgeType]}를 제출했습니다.` },
     )
-    if (result.ok) setView(result.data)
-    else setError(result.message)
+    if (result.ok) {
+      setView(result.data)
+      return
+    }
+    setError(result.message)
+    // 양식이 바뀌었거나 다른 창에서 이미 제출한 경우다. 새로 불러오면 바뀐 문안이나 다음 단계가 나온다.
+    if (result.code === 'CONFLICT') void reload()
   }
 
   return (
     <>
       <div className="stack">
+        {replaced && (
+          <Notice tone="warning" title="서약서 양식이 바뀌었습니다.">
+            읽으시는 동안 담당자가 새 양식을 등록했습니다. 아래의 바뀐 문안을 처음부터 다시 읽고 제출해 주세요. 앞서 표시한 내용은 제출되지
+            않았습니다.
+          </Notice>
+        )}
         <div className="eval-intro">
-          <h2 className="eval-intro__title">
+          <h2 ref={titleRef} tabIndex={-1} className="eval-intro__title">
             서약서 {index} / {total}: {template.title}
           </h2>
           <p>아래 내용을 끝까지 읽고, 동의하시면 성명을 입력해 제출해 주세요.</p>
@@ -238,6 +262,8 @@ export default function PledgePage() {
   const { view, reload } = useEvalProject()
   // 두 서약서에 같은 성명을 쓰므로 한 번 입력한 성명은 다음 서약서에도 남겨 둔다.
   const [signerName, setSignerName] = useState('')
+  // 보여 주던 양식. 같은 종류의 양식이 다른 것으로 바뀌면 다시 읽어야 한다고 알린다.
+  const [shown, setShown] = useState<{ type: PledgeType; templateId: Id; replaced: boolean; following: boolean } | null>(null)
 
   if (view.step === 'CONFLICT_HOLD') return <ConflictHold view={view} reload={reload} />
 
@@ -255,10 +281,21 @@ export default function PledgePage() {
     )
   }
 
+  if (shown === null || shown.type !== current || shown.templateId !== template.id) {
+    setShown({
+      type: current,
+      templateId: template.id,
+      replaced: shown !== null && shown.type === current,
+      following: shown !== null,
+    })
+  }
+
   return (
     <PledgeForm
       key={template.id}
       template={template}
+      replaced={shown?.templateId === template.id && shown.replaced}
+      following={shown?.templateId === template.id && shown.following}
       index={ORDER.indexOf(current) + 1}
       total={ORDER.length}
       signerName={signerName}

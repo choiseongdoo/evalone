@@ -1,12 +1,13 @@
 /** C-02 비밀번호 변경. 첫 로그인(임시 비밀번호)이면 바꿔야만 다음으로 갈 수 있다. */
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { ApiError } from '../api/contract'
 import { useAuth } from '../app/authContext'
-import { homePathFor, paths } from '../app/paths'
+import { homePathFor, paths, returnPathFor } from '../app/paths'
 import { SYSTEM_NAME } from '../app/systemName'
 import { useUiScope } from '../app/useUiScope'
+import { isAdminRole } from '../domain/types'
 import { Button, ButtonLink } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { Field } from '../ui/Field'
@@ -25,8 +26,9 @@ interface Errors {
 
 export default function PasswordPage() {
   const { user, changePassword, logout } = useAuth()
-  useUiScope(user?.role === 'ADMIN' ? 'admin' : 'eval')
+  useUiScope(user && isAdminRole(user.role) ? 'admin' : 'eval')
   const navigate = useNavigate()
+  const location = useLocation()
   const toast = useToast()
 
   const [current, setCurrent] = useState('')
@@ -60,7 +62,8 @@ export default function PasswordPage() {
     try {
       const updated = await changePassword(current, next)
       toast.success('비밀번호를 바꿨습니다.')
-      navigate(homePathFor(updated.role), { replace: true })
+      // 안내 메일의 링크처럼 가려던 화면이 있었으면 그리로 보낸다.
+      navigate(returnPathFor(updated.role, location.state) ?? homePathFor(updated.role), { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(err.message || '비밀번호를 바꾸지 못했습니다. 입력한 내용을 확인해 주세요.')

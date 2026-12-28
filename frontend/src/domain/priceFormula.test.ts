@@ -11,6 +11,8 @@ import {
   validatePriceFormula,
 } from './priceFormula'
 import type { FormulaIssue, PriceContext } from './priceFormula'
+import { evaluate } from './formula/evaluate'
+import { parseExpression } from './formula/parser'
 import type { PriceFormula } from './types'
 
 const LOWEST_RATIO = BUILTIN_PRICE_FORMULAS[0].formula // 문서 5.7 가. 최저가 비율
@@ -137,8 +139,8 @@ describe('검산용 예시 (문서 5.7) — 고정 테스트', () => {
       clamped: 'NONE',
     })
     // 1500 ÷ 95 = 300 ÷ 19 = 15 + 15/19. 15/19 = 0.789473684210526315(18자리 순환).
-    // 유효 40자리: 15. 뒤에 38자리 = 순환마디 2번(36자리) + "78", 그 다음 자리가 9여서 올림 → …79
-    expect(results[0].trace?.rawValue).toBe('15.78947368421052631578947368421052631579')
+    // 자릿수를 맞출 때 쓴 값(소수 20자리): 순환마디 18자리 + "78", 그 다음 자리가 9여서 올림 → …79
+    expect(results[0].trace?.rawValue).toBe('15.78947368421052631579')
     expect(results[0].trace?.roundedValue).toBe(15.7895)
   })
 })
@@ -160,9 +162,16 @@ describe('십진 계산', () => {
   })
 
   it('중간 계산은 유효 자릿수 40자리로 하고 자릿수를 맞추지 않는다', () => {
+    const valueOf = (expression: string): string => {
+      const result = evaluate(parseExpression(expression), new Map())
+      return typeof result === 'boolean' ? String(result) : result.value.toFixed()
+    }
     // 1 ÷ 3 = 0.333…(3이 40개), 거기에 3을 곱하면 0.999…(9가 40개)
-    expect(rawOf('1 / 3')).toBe('0.' + '3'.repeat(40))
-    expect(rawOf('1 / 3 * 3')).toBe('0.' + '9'.repeat(40))
+    expect(valueOf('1 / 3')).toBe('0.' + '3'.repeat(40))
+    expect(valueOf('1 / 3 * 3')).toBe('0.' + '9'.repeat(40))
+    // 계산 과정에는 끝자리 오차를 정리한 값을 적는다.
+    expect(rawOf('1 / 3')).toBe('0.' + '3'.repeat(20))
+    expect(rawOf('1 / 3 * 3')).toBe('1')
   })
 
   it('함수', () => {
@@ -387,6 +396,79 @@ describe('범위 제한', () => {
     const ceiled = computePriceScores(formula, context([100], { maxScore: 10, decimalPlaces: 2, roundingMode: 'CEIL' }))
     expect(ceiled[0].score).toBeNull()
     expect(ceiled[0].error).toContain('계산 결과 10.01점이 배점 10점을 넘습니다')
+  })
+})
+
+describe('끊긴 나눗셈의 끝자리 오차', () => {
+  /** 추정가격 9억, 입찰 3곳 모두 3억. 분모는 1 − 1/3 − 1/3 − 1/3 = 0이다. */
+  const zeroBids = context([300_000_000, 300_000_000, 300_000_000], { estimatedPrice: 900_000_000, decimalPlaces: 2 })
+  const ratioDivisor = '(1 − 최저입찰가격 ÷ 추정가격 − 평균입찰가격 ÷ 추정가격 − 최고입찰가격 ÷ 추정가격)'
+
+  it('수학적으로 0인 분모는 오차가 남아 있어도 0으로 나눈 것이다', () => {
+    for (const clampToRange of [true, false]) {
+      const formulas = [
+        single(`배점 × (1 − 입찰가격 ÷ 추정가격) ÷ ${ratioDivisor}`, { clampToRange }),
+        // 보조 값을 거치거나, 곱하거나, 큰 값을 더했다 빼도 오차의 크기를 따라간다.
+        { ...single('배점 × 입찰가격 ÷ 분모', { clampToRange }), definitions: [{ name: '분모', expression: ratioDivisor }] },
+        single(`배점 ÷ (${ratioDivisor} × 추정가격 × 추정가격)`, { clampToRange }),
+        single('배점 × 입찰가격 ÷ (추정가격 × 추정가격 ÷ 7 + 1 − 추정가격 × 추정가격 ÷ 7 − 1)', { clampToRange }),
+        single('배점 ÷ 최대(추정가격 ÷ 7 × 7 − 추정가격, 절대값(추정가격 ÷ 3 × 3 − 추정가격))', { clampToRange }),
+      ]
+      for (const formula of formulas) {
+        const results = computePriceScores(formula, zeroBids)
+        for (const result of results) {
+          expect(result.score, formula.branches[0].expression).toBeNull()
+          expect(result.error, formula.branches[0].expression).toContain('0으로 나누었습니다')
+        }
+      }
+    }
+  })
+
+  it('정상으로 아주 작은 분모는 막지 않는다', () => {
+    // 1 ÷ 금액²의 크기는 1e-18 안팎이고, 금액⁴이면 1e-34 안팎이다.
+    expect(rawOf('100 ÷ (1 ÷ (추정가격 × 추정가격)) ÷ (추정가격 × 추정가격)')).toBe('100')
+    expect(rawOf('100 ÷ (1 ÷ (추정가격 × 추정가격 × 추정가격 × 추정가격)) ÷ (추정가격 × 추정가격 × 추정가격 × 추정가격)')).toBe('100')
+    // 9억 원과 899,999,999원처럼 1원 차이인 비율의 차(약 1e-9)와, 그 제곱의 역수의 차도 0이 아니다.
+    const near = context([899_999_999, 900_000_000], { estimatedPrice: 900_000_000 })
+    expect(computePriceScores(single('배점 × 0 + 1 ÷ (최고입찰가격 ÷ 추정가격 − 최저입찰가격 ÷ 추정가격) ÷ 추정가격'), near).map((row) => row.score)).toEqual([1, 1])
+    const inverse = '(1 ÷ (최저입찰가격 × 최저입찰가격) − 1 ÷ (최고입찰가격 × 최고입찰가격))'
+    expect(computePriceScores(single(`배점 × ${inverse} ÷ ${inverse}`), near).map((row) => row.score)).toEqual([20, 20])
+    // 끊기지 않은 뺄셈은 아무리 작아도 정확하다.
+    expect(rawOf(`0.${'0'.repeat(38)}1 ÷ (1 − 0.${'9'.repeat(39)})`)).toBe('1')
+  })
+
+  it('상수만으로 된 분모도 저장 전에 같은 기준으로 막는다', () => {
+    const issues = errors(validatePriceFormula(single('배점 × 입찰가격 ÷ (1 − 1 ÷ 3 − 1 ÷ 3 − 1 ÷ 3)')))
+    expect(issues.map((issue) => issue.message)).toEqual([expect.stringContaining('0으로 나누는 수식입니다')])
+    expect(errors(validatePriceFormula(single('배점 × 입찰가격 ÷ (1 ÷ 3 − 0.3333333333)')))).toEqual([])
+  })
+
+  it('계산 과정의 처리 전 값과 보조 값은 정리한 값이어서, 적힌 값으로 검산하면 점수가 나온다', () => {
+    const bids = context([210_000_000, 630_000_000], { maxScore: 30, decimalPlaces: 2, roundingMode: 'FLOOR' })
+    const [, result] = computePriceScores(single('최저입찰가격 ÷ 입찰가격 × 배점'), bids)
+    expect(result.trace).toMatchObject({ rawValue: '10', roundedValue: 10 })
+    expect(result.score).toBe(10)
+
+    const [, viaDefinition] = computePriceScores(
+      {
+        ...single('기본점수 + 잔차 × 0 + 역수 × 0'),
+        definitions: [
+          { name: '비율', expression: '최저입찰가격 ÷ 입찰가격' },
+          { name: '기본점수', expression: '비율 × 배점' },
+          { name: '잔차', expression: '1 − 비율 × 3' },
+          { name: '역수', expression: '1 ÷ (입찰가격 × 입찰가격 × 입찰가격)' },
+        ],
+      },
+      bids,
+    )
+    expect(viaDefinition.trace?.definitions).toEqual([
+      { name: '비율', value: '0.33333333333333333333' },
+      { name: '기본점수', value: '10' },
+      { name: '잔차', value: '0' },
+      // 정상으로 아주 작은 값을 0으로 적지 않는다. 1 ÷ 6.3억³
+      { name: '역수', value: expect.stringMatching(/^0\.0{26}39992\d+$/) },
+    ])
+    expect(viaDefinition.score).toBe(10)
   })
 })
 
@@ -755,5 +837,26 @@ describe('예시 계산의 경고', () => {
 
   it('산식에 오류가 있으면 경고를 내지 않는다(오류는 저장 전 검사가 알린다)', () => {
     expect(checkPricePreview(single('배점 × (입찰가격'), context([100, 200]))).toEqual([])
+  })
+})
+
+describe('끊긴 나눗셈의 끝자리', () => {
+  it('비율을 먼저 나누어도 버림·올림·비교가 참값대로 나온다', () => {
+    // 최저 1억, 입찰 3억: 30 × (1 ÷ 3) = 10
+    const bids = [300_000_000, 100_000_000]
+    for (const expression of ['배점 × (최저입찰가격 ÷ 입찰가격)', '배점 × 최저입찰가격 ÷ 입찰가격', '버림(배점 × (최저입찰가격 ÷ 입찰가격), 2)', '올림(배점 × (최저입찰가격 ÷ 입찰가격), 2)']) {
+      for (const roundingMode of ['FLOOR', 'ROUND', 'CEIL'] as const) {
+        const results = computePriceScores(single(expression), context(bids, { maxScore: 30, decimalPlaces: 2, roundingMode }))
+        expect([expression, roundingMode, results.map((row) => row.score)]).toEqual([expression, roundingMode, [10, 30]])
+      }
+    }
+    const branched: PriceFormula = {
+      ...single('0'),
+      branches: [
+        { condition: '최저입찰가격 ÷ 입찰가격 × 3 >= 1', expression: '배점' },
+        { condition: null, expression: '0' },
+      ],
+    }
+    expect(computePriceScores(branched, context(bids, { maxScore: 30 })).map((row) => row.score)).toEqual([30, 30])
   })
 })

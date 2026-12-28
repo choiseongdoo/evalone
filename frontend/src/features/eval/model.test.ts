@@ -15,7 +15,6 @@ import {
   resumePath,
   stepperKeyOf,
   stepperLink,
-  tidy,
   vendorProgressList,
 } from './model'
 
@@ -28,6 +27,8 @@ const criterion = (id: number, parentId: number | null, name: string, maxScore: 
   description: null,
   maxScore,
   sortOrder,
+  scoringMethod: maxScore === null ? null : 'GRADE',
+  gradeScores: null,
 })
 
 // 부문 2개(항목 2 + 1)와 하위 항목이 없는 최상위 항목 1개
@@ -67,12 +68,12 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
       id: 7,
       code: '2027-001',
       name: '시험 사업',
-      department: null,
+      departmentName: '정보전산원',
       description: null,
       evalAt: null,
       evalPlace: null,
       status: 'OPEN',
-      scoringMethod: 'GRADE',
+      gradeInputMode: 'RATIO',
       commentRequired: true,
       decimalPlaces: 2,
       ...overrides,
@@ -119,22 +120,33 @@ describe('평가항목 묶기', () => {
   })
 
   it('표시용 합계의 부동소수 오차를 없앤다', () => {
-    expect(tidy(0.1 + 0.2)).toBe(0.3)
+    const criteria = [criterion(1, null, '가', null, 1), criterion(2, 1, '나', 0.1, 1), criterion(3, 1, '다', 0.2, 2)]
+    expect(buildSections(criteria)[0].maxScore).toBe(0.3)
+    const view = { ...makeView('EVALUATE', [{ pv: 11, status: 'DRAFT', filled: [2, 3] }]), criteria }
+    view.evaluations[0].scores[0].score = 0.1
+    view.evaluations[0].scores[1].score = 0.2
+    expect(vendorProgressList(view)[0].sum).toBe(0.3)
   })
 })
 
 describe('입력값의 점수', () => {
-  const leaf = CRITERIA[1]
-  it('등급 방식: 배점 × 비율', () => {
-    expect(itemScore(leaf, { gradeLevelId: 2, score: null, comment: '' }, true, GRADES)).toBe(9)
-    expect(itemScore(leaf, { gradeLevelId: null, score: null, comment: '' }, true, GRADES)).toBeNull()
+  const graded = CRITERIA[1]
+  const leaf: Criterion = { ...graded, scoringMethod: 'DIRECT' }
+  it('등급 선택 문항: 배점 × 비율', () => {
+    expect(itemScore(graded, { gradeLevelId: 2, score: null, comment: '' }, GRADES, 'RATIO')).toBe(9)
+    expect(itemScore(graded, { gradeLevelId: null, score: null, comment: '' }, GRADES, 'RATIO')).toBeNull()
   })
-  it('직접 입력 방식: 0 이상 배점 이하만 점수로 본다', () => {
-    expect(itemScore(leaf, { gradeLevelId: null, score: 0, comment: '' }, false, GRADES)).toBe(0)
-    expect(itemScore(leaf, { gradeLevelId: null, score: 10, comment: '' }, false, GRADES)).toBe(10)
-    expect(itemScore(leaf, { gradeLevelId: null, score: 10.01, comment: '' }, false, GRADES)).toBeNull()
-    expect(itemScore(leaf, { gradeLevelId: null, score: -1, comment: '' }, false, GRADES)).toBeNull()
-    expect(itemScore(leaf, { gradeLevelId: null, score: null, comment: '' }, false, GRADES)).toBeNull()
+  it('등급 선택 문항: 점수로 입력한 사업이면 문항에 적어 둔 점수. 정하지 않았으면 없음', () => {
+    const scored: Criterion = { ...graded, gradeScores: [{ gradeLevelId: 1, score: 10 }, { gradeLevelId: 2, score: 8.5 }] }
+    expect(itemScore(scored, { gradeLevelId: 2, score: null, comment: '' }, GRADES, 'SCORE')).toBe(8.5)
+    expect(itemScore(graded, { gradeLevelId: 2, score: null, comment: '' }, GRADES, 'SCORE')).toBeNull()
+  })
+  it('직접 입력 문항: 0 이상 배점 이하만 점수로 본다', () => {
+    expect(itemScore(leaf, { gradeLevelId: null, score: 0, comment: '' }, GRADES, 'RATIO')).toBe(0)
+    expect(itemScore(leaf, { gradeLevelId: null, score: 10, comment: '' }, GRADES, 'RATIO')).toBe(10)
+    expect(itemScore(leaf, { gradeLevelId: null, score: 10.01, comment: '' }, GRADES, 'RATIO')).toBeNull()
+    expect(itemScore(leaf, { gradeLevelId: null, score: -1, comment: '' }, GRADES, 'RATIO')).toBeNull()
+    expect(itemScore(leaf, { gradeLevelId: null, score: null, comment: '' }, GRADES, 'RATIO')).toBeNull()
   })
 })
 
@@ -212,6 +224,14 @@ describe('단계에 맞는 화면', () => {
     expect(isRouteAllowed(view, 'pledge', null)).toBe(false)
     expect(isRouteAllowed(view, 'done', null)).toBe(false)
     expect(isRouteAllowed(view, 'change-request', null)).toBe(false)
+  })
+
+  it('복구된 업체의 평가가 남아 있어도, 제출한 평가가 있으면 변경을 요청할 수 있다', () => {
+    for (const step of ['EVALUATE', 'REVIEW'] as const) {
+      const view = makeView(step, [{ pv: 11, status: 'SUBMITTED', filled: ALL, comment: '가' }])
+      expect(isRouteAllowed(view, 'change-request', null)).toBe(true)
+      expect(isRouteAllowed(view, 'done', null)).toBe(false)
+    }
   })
 
   it('없는 업체의 평가 주소는 허용하지 않는다', () => {

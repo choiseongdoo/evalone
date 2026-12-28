@@ -84,7 +84,7 @@ function VendorsContent({ project, rows }: { project: Project; rows: ProjectVend
     const name = row.vendor.name
     const { confirmed: ok } = await confirm({
       title: '업체 복구',
-      message: `${name}${josa(name, '을를')} 다시 평가 대상에 넣습니다.\n제외 사유: ${row.projectVendor.excludeReason ?? '-'}`,
+      message: `${name}${josa(name, '을를')} 다시 평가 대상에 넣습니다.\n제외 사유: ${row.projectVendor.excludeReason ?? '-'}\n\n이미 서약한 위원은 이 업체의 이해충돌을 확인하지 않았습니다. 필요하면 평가위원 탭에서 서약을 초기화하세요.`,
       confirmLabel: '복구',
     })
     if (!ok) return
@@ -196,7 +196,13 @@ function VendorsContent({ project, rows }: { project: Project; rows: ProjectVend
       render: (row) => (
         <span className="setup-actions">
           {row.projectVendor.status === 'ACTIVE' ? (
-            <Button size="sm" onClick={() => void exclude(row)} disabled={confirmed || pending} title={confirmedReason}>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => void exclude(row)}
+              disabled={confirmed || pending}
+              title={confirmedReason}
+            >
               제외
             </Button>
           ) : (

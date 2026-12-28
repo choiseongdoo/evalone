@@ -5,9 +5,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Api, ReportData } from '../../../api/contract'
 import { openBrowser } from '../../../mock/testkit'
+import { formatNumber } from '../../../ui/format'
 import { buildAuditLogPage } from '../audit/auditModel'
 import {
   buildEvaluationSheetPages,
+  buildCriteriaTable,
   buildPriceTraceTable,
   buildRankingTable,
   buildResultReportPage,
@@ -21,7 +23,7 @@ import { cellText, firstColumnSpans } from './docModel'
 import type { DocBlock, DocPage, DocTable } from './docModel'
 import { buildWorkbook, displayWidth, safeFileName, safeSheetName } from './excel'
 
-const stamp: PrintStamp = { printedAt: new Date('2027-01-12T03:00:00.000Z'), printedBy: '구매담당1' }
+const stamp: PrintStamp = { printedAt: new Date('2027-01-12T03:00:00.000Z'), printedBy: '전체관리자1' }
 
 async function adminWith(scenario: 'IN_PROGRESS' | 'ALL_SUBMITTED'): Promise<Api> {
   const browser = await openBrowser(scenario)
@@ -81,7 +83,7 @@ describe('평가집계표', () => {
     const after = buildTallyPage(await api.getReportData(1), stamp)
     expect(after.unconfirmedNote).toBeNull()
     expect(after.blocks.some((block) => block.type === 'heading' && block.text.includes('확정 정보'))).toBe(true)
-    expect(after.footer).toContain('구매담당1')
+    expect(after.footer).toContain('전체관리자1')
   })
 
   it('일부만 제출한 상태에서는 집계에 들어간 위원만 열로 둔다', async () => {
@@ -117,7 +119,7 @@ describe('결과보고서', () => {
     expect(confirmInfo?.type).toBe('keyValues')
     if (confirmInfo?.type === 'keyValues') {
       expect(confirmInfo.items.find((item) => item.label === '확정 버전')?.value).toBe('제1차')
-      expect(confirmInfo.items.find((item) => item.label === '확정자')?.value).toBe('구매담당1')
+      expect(confirmInfo.items.find((item) => item.label === '확정자')?.value).toBe('전체관리자1')
     }
   })
 
@@ -177,7 +179,7 @@ describe('결과보고서', () => {
     const changeTable = tables(page).find((table) => headers(table).includes('변경 일시'))
     expect(changeTable).toBeDefined()
     const row = rowTexts(changeTable as DocTable)[0]
-    expect(row[2]).toBe('구매담당1')
+    expect(row[2]).toBe('전체관리자1')
     expect(row[3]).toBe('공고문의 산식 이름과 맞춤')
     expect(row[5]).toContain('바꾼 산식')
   })
@@ -221,13 +223,181 @@ describe('평가표', () => {
   })
 })
 
+describe('위원별 정성 합계의 자릿수', () => {
+  it('사업 자릿수가 0이어도 출력물과 엑셀이 화면과 같은 값을 보인다', async () => {
+    const admin = await adminWith('ALL_SUBMITTED')
+    const data = await admin.getReportData(1)
+    data.project.decimalPlaces = 0
+    data.project.roundingMode = 'FLOOR'
+    const totals = data.aggregate.vendors[0].evaluatorTotals
+    totals[0].total = 65.5
+    totals[0].trimmed = null
+    totals[1].total = 53.25
+    totals[1].trimmed = 'LOW'
+    totals[2].total = 63
+    totals[2].trimmed = null
+
+    const row = rowTexts(buildTallyTable(data))[0]
+    // 화면(TallyTable)은 formatNumber로 있는 자릿수를 그대로 보여준다.
+    expect(row.slice(1, 4)).toEqual(['65.5', '(53.25)', '63'])
+    expect(row.slice(1, 8)).toEqual(
+      totals.map((total) => (total.trimmed ? `(${formatNumber(total.total)})` : formatNumber(total.total))),
+    )
+
+    const sheet = (await buildWorkbook([buildTallyPage(data, stamp)])).worksheets[0]
+    let formats: unknown[] = []
+    sheet.eachRow((line) => {
+      if (formats.length === 0 && line.getCell(1).value === '가나정보기술') {
+        formats = [2, 3, 4].map((column) => [line.getCell(column).value, line.getCell(column).numFmt])
+      }
+    })
+    expect(formats).toEqual([
+      [65.5, '#,##0.0'],
+      [53.25, '"("#,##0.00")"'],
+      [63, '#,##0'],
+    ])
+  }, 20_000)
+})
+
+describe('문항별 입력 방식', () => {
+  /** 첫 문항은 점수 직접 입력, 나머지는 등급 점수를 적는 방식으로 바꾼 사업을 개시하고 eval1이 제출한 자료 */
+  async function mixedProject(): Promise<{ admin: Api; directId: number }> {
+    const browser = await openBrowser('READY')
+    const admin = await browser.as('dept1')
+    const before = await admin.getCriteria(1)
+    const parents = before.criteria.filter((item) => item.parentId === null).sort((a, b) => a.sortOrder - b.sortOrder)
+    const firstQual = before.criteria.find((item) => item.scoringMethod !== null)
+    if (!firstQual) throw new Error('정성 문항이 없습니다.')
+    const inputOf = (item: (typeof before.criteria)[number]) => ({
+      id: item.id,
+      evalType: item.evalType,
+      name: item.name,
+      description: item.description,
+      maxScore: item.maxScore,
+      scoringMethod: item.id === firstQual.id ? ('DIRECT' as const) : item.scoringMethod,
+    })
+    const saved = await admin.saveCriteria(
+      1,
+      parents.map((parent) => {
+        const children = before.criteria.filter((item) => item.parentId === parent.id).sort((a, b) => a.sortOrder - b.sortOrder)
+        return children.length > 0 ? { ...inputOf(parent), children: children.map(inputOf) } : inputOf(parent)
+      }),
+    )
+    const gradeItems = saved.criteria.filter((item) => item.scoringMethod === 'GRADE')
+    await admin.saveGradeLevels(1, {
+      mode: 'SCORE',
+      levels: saved.gradeLevels.map((grade) => ({ id: grade.id, label: grade.label, ratio: grade.ratio })),
+      // 비율로 나온 값과 다른 점수: 등급마다 1점씩 낮춘다(배점, 배점-1, ...).
+      scores: gradeItems.map((item) => ({
+        criterionId: item.id,
+        scores: saved.gradeLevels.map((_, index) => Math.max(0, (item.maxScore ?? 0) - index)),
+      })),
+    })
+    await admin.openProject(1)
+
+    const evaluator = await browser.as('eval1')
+    const view = await evaluator.getMyProject(1)
+    for (const template of view.pledgeTemplates) {
+      await evaluator.signPledge(1, template.pledgeType, {
+        templateId: template.id,
+        signerName: '평가위원1',
+        ...(template.pledgeType === 'CONFLICT' ? { hasConflict: false } : {}),
+      })
+    }
+    for (const vendor of view.vendors) {
+      for (const item of saved.criteria.filter((criterion) => criterion.scoringMethod !== null)) {
+        await evaluator.saveScore(
+          1,
+          vendor.projectVendorId,
+          item.id,
+          item.scoringMethod === 'DIRECT'
+            ? { score: 7.25, gradeLevelId: null, comment: null }
+            : { score: null, gradeLevelId: saved.gradeLevels[1].id, comment: null },
+        )
+      }
+      await evaluator.saveOverallComment(1, vendor.projectVendorId, '종합의견')
+    }
+    await evaluator.submit(1)
+    return { admin, directId: firstQual.id }
+  }
+
+  it('평가표: 직접 입력 문항의 등급 칸은 "-"이고 점수는 그대로 나온다', async () => {
+    const { admin, directId } = await mixedProject()
+    const sheet = (await admin.getEvaluationSheets(1))[0]
+    const table = tables(buildEvaluationSheetPages([sheet], stamp)[0])[0]
+    const gradeIndex = headers(table).indexOf('등급')
+    const scoreIndex = headers(table).indexOf('점수')
+    const directIndex = sheet.criteria.filter((item) => item.scoringMethod !== null).findIndex((item) => item.id === directId)
+    const rows = rowTexts(table)
+    expect(rows[directIndex][gradeIndex]).toBe('-')
+    expect(rows[directIndex][scoreIndex]).toBe('7.25')
+    const others = rows.slice(0, -1).filter((_, index) => index !== directIndex)
+    expect(others.every((row) => row[gradeIndex] === sheet.gradeLevels[1].label)).toBe(true)
+  })
+
+  it('평가표: 모두 직접 입력이면 등급 열을 두지 않는다', async () => {
+    const { admin } = await mixedProject()
+    const sheet = (await admin.getEvaluationSheets(1))[0]
+    for (const item of sheet.criteria) if (item.scoringMethod !== null) item.scoringMethod = 'DIRECT'
+    expect(headers(tables(buildEvaluationSheetPages([sheet], stamp)[0])[0])).not.toContain('등급')
+  })
+
+  it('결과보고서의 평가기준 표에 입력 방식과 등급별 점수, 발주부서를 싣는다', async () => {
+    const { admin, directId } = await mixedProject()
+    const data = await admin.getReportData(1)
+    const table = buildCriteriaTable(data)
+    expect(headers(table)).toEqual(['평가부문', '평가항목', '유형', '배점', '입력 방식', ...data.gradeLevels.map((grade) => grade.label)])
+    const direct = data.criteria.find((item) => item.id === directId)
+    const rows = rowTexts(table)
+    const directRow = rows.find((row) => row[1] === direct?.name || row[0] === direct?.name)
+    expect(directRow?.slice(4)).toEqual(['점수 직접 입력', ...data.gradeLevels.map(() => '-')])
+    const grade = data.criteria.find((item) => item.scoringMethod === 'GRADE')
+    const max = grade?.maxScore ?? 0
+    expect(rows.find((row) => row[1] === grade?.name)?.slice(4)).toEqual([
+      '등급 선택',
+      ...data.gradeLevels.map((_, index) => String(Math.max(0, max - index))),
+    ])
+    // 정량·가격 항목에는 입력 방식이 없다.
+    expect(rows.find((row) => row[2] === '정량평가' || row[2] === '정량')?.[4]).toBe('-')
+
+    const items = buildResultReportPage(data, stamp).blocks.flatMap((block) => (block.type === 'keyValues' ? block.items : []))
+    expect(items.find((item) => item.label === '발주부서')?.value).toBe('정보전산원')
+    expect(items.find((item) => item.label === '정성 문항 입력 방식')?.value).toMatch(/^등급 선택 \d+문항, 점수 직접 입력 1문항$/)
+    expect(items.find((item) => item.label === '평가등급')?.value).toMatch(/^점수로 입력: .*아래 표/)
+  })
+
+  it('비율 방식이면 배점 × 비율로 계산한 점수를 싣는다', async () => {
+    const data = await (await adminWith('ALL_SUBMITTED')).getReportData(1)
+    const table = buildCriteriaTable(data)
+    const leaf = data.criteria.find((item) => item.scoringMethod === 'GRADE')
+    const row = rowTexts(table).find((cells) => cells[1] === leaf?.name)
+    expect(row?.slice(5)).toEqual(data.gradeLevels.map((grade) => formatNumber(((leaf?.maxScore ?? 0) * grade.ratio) / 100)))
+  })
+})
+
+describe('확정 뒤 이름을 고쳤을 때', () => {
+  it('확정된 보고서는 확정할 때의 부서·업체·위원 이름으로 나온다', async () => {
+    const admin = await adminWith('ALL_SUBMITTED')
+    await admin.confirmResults(1)
+    const before = buildResultReportPage(await admin.getReportData(1), stamp)
+    const vendor = (await admin.listVendors()).find((item) => item.name === '가나정보기술')
+    const evaluator = (await admin.listUsers({ role: 'EVALUATOR' })).find((item) => item.name === '평가위원3')
+    const department = (await admin.listDepartments()).find((item) => item.name === '정보전산원')
+    if (!vendor || !evaluator || !department) throw new Error('시연 자료가 바뀌었습니다.')
+    await admin.updateVendor(vendor.id, { ...vendor, name: '바뀐업체' })
+    await admin.updateUser(evaluator.id, { ...evaluator, name: '바뀐위원' })
+    await admin.updateDepartment(department.id, { name: '바뀐부서', isActive: true })
+    expect(buildResultReportPage(await admin.getReportData(1), stamp)).toEqual(before)
+  })
+})
+
 describe('엑셀 변환', () => {
   it('문서마다 시트를 만들고 점수는 숫자와 자릿수 형식으로 넣는다', async () => {
     const api = await adminWith('ALL_SUBMITTED')
     const data = await api.getReportData(1)
     const sheets = await api.getEvaluationSheets(1, { projectVendorId: data.vendors[0].projectVendorId })
     const pages = [buildTallyPage(data, stamp), buildResultReportPage(data, stamp), ...buildEvaluationSheetPages(sheets, stamp)]
-    const workbook = await buildWorkbook(pages, '구매담당1')
+    const workbook = await buildWorkbook(pages, '전체관리자1')
 
     // 파일로 쓴 뒤 다시 읽어 내용이 남아 있는지 본다.
     const buffer = await workbook.xlsx.writeBuffer()
@@ -259,6 +429,17 @@ describe('엑셀 변환', () => {
     })
     expect(found).toBe(true)
     // exceljs를 처음 불러오는 데 시간이 걸린다. 다른 작업과 함께 돌 때 기본 5초를 넘긴 적이 있어 넉넉히 준다.
+  }, 20_000)
+
+  it('평가부문 칸을 합쳐도 부문 이름이 남는다', async () => {
+    const api = await adminWith('ALL_SUBMITTED')
+    const data = await api.getReportData(1)
+    const sheet = (await buildWorkbook([buildResultReportPage(data, stamp)])).worksheets[0]
+    const firstColumn: unknown[] = []
+    sheet.eachRow((row) => firstColumn.push(row.getCell(1).value))
+    const sections = data.criteria.filter((item) => item.parentId === null).map((item) => item.name)
+    expect(sections.length).toBeGreaterThan(1)
+    for (const name of sections) expect(firstColumn).toContain(name)
   }, 20_000)
 
   it('접속·변경 기록을 시트 하나로 만든다', async () => {

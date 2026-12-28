@@ -6,8 +6,8 @@
  */
 import type { CheckItem, EvaluatorStep, MyProjectView } from '../../api/contract'
 import { paths } from '../../app/paths'
-import { gradeToScore } from '../../domain/scoring'
-import type { Criterion, EvaluationStatus, GradeLevel, Id, Score } from '../../domain/types'
+import { gradeScoreOf, sumScores } from '../../domain/scoring'
+import type { Criterion, EvaluationStatus, GradeInputMode, GradeLevel, Id, Score } from '../../domain/types'
 
 // ---------------------------------------------------------------------------
 // 평가항목 묶음
@@ -29,11 +29,6 @@ function inOrder(a: Criterion, b: Criterion): number {
   return a.sortOrder - b.sortOrder || a.id - b.id
 }
 
-/** 부동소수 오차(0.1 + 0.2)를 없애려고 소수 여섯째 자리에서 맞춘다. 표시용 합계에만 쓴다. */
-export function tidy(value: number): number {
-  return Math.round(value * 1e6) / 1e6
-}
-
 export function buildSections(criteria: Criterion[]): CriteriaSection[] {
   const ids = new Set(criteria.map((criterion) => criterion.id))
   const roots = criteria
@@ -46,7 +41,7 @@ export function buildSections(criteria: Criterion[]): CriteriaSection[] {
       key: `section-${root.id}`,
       title: children.length > 0 ? root.name : null,
       description: children.length > 0 ? root.description : null,
-      maxScore: tidy(leaves.reduce((sum, leaf) => sum + (leaf.maxScore ?? 0), 0)),
+      maxScore: sumScores(leaves.map((leaf) => leaf.maxScore ?? 0)),
       leaves,
     }
   })
@@ -111,7 +106,7 @@ export function vendorProgressList(view: MyProjectView): VendorProgress[] {
       total: leaves.length,
       hasOverallComment,
       commentMissing: view.project.commentRequired && !hasOverallComment,
-      sum: tidy(scores.reduce((sum, score) => sum + score.score, 0)),
+      sum: sumScores(scores.map((score) => score.score)),
       state: progressState(scores.length, leaves.length, hasOverallComment, view.project.commentRequired),
       editable: view.project.status === 'OPEN' && evaluation?.status !== 'SUBMITTED',
     }
@@ -130,9 +125,9 @@ export function progressLabel(progress: Pick<VendorProgress, 'state' | 'filled' 
 // 점수 표시
 // ---------------------------------------------------------------------------
 
-/** 등급을 골랐을 때의 환산 점수(배점 × 비율). 자릿수를 맞추지 않는다. */
-export function gradeScore(criterion: Criterion, grade: GradeLevel): number {
-  return gradeToScore(criterion.maxScore ?? 0, grade.ratio)
+/** 등급을 고르는 문항인지. 아니면 점수를 직접 적는 문항이다. 입력 방식은 문항마다 다를 수 있다. */
+export function isGradeItem(criterion: Pick<Criterion, 'scoringMethod'>): boolean {
+  return criterion.scoringMethod === 'GRADE'
 }
 
 /** 평가 화면에 입력되어 있는 항목 한 칸의 값 */
@@ -143,17 +138,27 @@ export interface ItemValue {
 }
 
 /** 입력값의 점수. 아직 넣지 않았거나 범위(0 ~ 배점)를 벗어났으면 null */
-export function itemScore(criterion: Criterion, value: ItemValue, byGrade: boolean, gradeLevels: GradeLevel[]): number | null {
-  if (byGrade) {
+export function itemScore(criterion: Criterion, value: ItemValue, gradeLevels: GradeLevel[], mode: GradeInputMode): number | null {
+  if (isGradeItem(criterion)) {
     const grade = gradeLevels.find((row) => row.id === value.gradeLevelId)
-    return grade ? gradeScore(criterion, grade) : null
+    return grade ? gradeScoreOf(criterion, grade, mode) : null
   }
   const max = criterion.maxScore ?? 0
   if (value.score === null || value.score < 0 || value.score > max) return null
   return value.score
 }
 
-/** 점수 한 칸의 등급 이름. 직접 입력 방식이거나 등급을 못 찾으면 null */
+/**
+ * 이대로는 저장할 수 없는 입력인지. 저장된 점수와 의견은 그대로 두고 위원이 고치게 한다.
+ * OUT_OF_RANGE: 점수가 범위(0 ~ 배점)를 벗어남. COMMENT_ONLY: 의견을 남긴 채 점수를 비움(점수 없이 의견만 저장할 수 없다).
+ */
+export function unsettledReason(criterion: Criterion, value: ItemValue): 'OUT_OF_RANGE' | 'COMMENT_ONLY' | null {
+  if (isGradeItem(criterion)) return null
+  if (value.score === null) return isBlank(value.comment) ? null : 'COMMENT_ONLY'
+  return value.score < 0 || value.score > (criterion.maxScore ?? 0) ? 'OUT_OF_RANGE' : null
+}
+
+/** 점수 한 칸의 등급 이름. 점수를 직접 적은 문항이거나 등급을 못 찾으면 null */
 export function gradeLabelOf(score: Score | undefined, gradeLevels: GradeLevel[]): string | null {
   if (!score || score.gradeLevelId === null) return null
   return gradeLevels.find((grade) => grade.id === score.gradeLevelId)?.label ?? null
@@ -197,6 +202,10 @@ const ALLOWED: Record<EvaluatorStep, EvalRoute[]> = {
 
 /** 지금 단계에서 볼 수 있는 화면인지. 앞 단계를 마쳐야 다음 단계로 넘어간다. */
 export function isRouteAllowed(view: MyProjectView, route: EvalRoute, projectVendorId: Id | null): boolean {
+  // 제외되었던 업체가 복구되면 제출한 평가와 남은 평가가 함께 있다. 제출한 것은 그때도 변경을 요청할 수 있다.
+  if (route === 'change-request' && (view.step === 'EVALUATE' || view.step === 'REVIEW')) {
+    return view.evaluations.some((evaluation) => evaluation.status === 'SUBMITTED')
+  }
   if (!ALLOWED[view.step].includes(route)) return false
   if (route === 'vendor') return view.vendors.some((vendor) => vendor.projectVendorId === projectVendorId)
   return true

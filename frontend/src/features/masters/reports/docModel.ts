@@ -13,8 +13,8 @@ export type DocCell =
   | null
   /** 점수. 정해진 소수 자릿수로 보여준다. paren이면 ( ) 안에 넣는다(최고·최저점으로 제외된 점수). */
   | { kind: 'score'; value: number | null; decimals: number; paren?: boolean; fallback?: string }
-  /** 일반 숫자. 천 단위 쉼표를 넣고 소수는 있는 만큼만(최대 maxDecimals) 보여준다. */
-  | { kind: 'number'; value: number | null; maxDecimals?: number; fallback?: string }
+  /** 일반 숫자. 천 단위 쉼표를 넣고 소수는 있는 만큼만(최대 maxDecimals, 기본 4) 보여준다. paren은 score와 같다. */
+  | { kind: 'number'; value: number | null; maxDecimals?: number; paren?: boolean; fallback?: string }
   /** 금액(원) */
   | { kind: 'money'; value: number | null; fallback?: string }
 
@@ -74,7 +74,8 @@ export function cellText(cell: DocCell): string {
     return cell.paren ? `(${text})` : text
   }
   if (cell.kind === 'money') return formatMoney(cell.value, cell.fallback ?? '-')
-  return formatNumber(cell.value, cell.maxDecimals ?? 4, cell.fallback ?? '-')
+  const text = formatNumber(cell.value, cell.maxDecimals ?? 4, cell.fallback ?? '-')
+  return cell.paren && cell.value !== null ? `(${text})` : text
 }
 
 /** 열의 정렬. 지정하지 않으면 왼쪽 */

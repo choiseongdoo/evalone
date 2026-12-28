@@ -8,12 +8,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  color: #000000;
+  color: var(--color-print-text);
 }
 .masters-doc__page {
   padding: var(--space-5);
   border: 1px solid var(--color-border-strong);
-  background: #ffffff;
+  background: var(--color-print-paper);
   box-shadow: var(--shadow-sm);
 }
 .masters-doc__header {
@@ -73,13 +73,13 @@
 .masters-doc__table th,
 .masters-doc__table td {
   padding: 0.35rem 0.5rem;
-  border: 1px solid #333333;
+  border: 1px solid var(--color-print-border);
   text-align: left;
   vertical-align: middle;
   white-space: pre-wrap;
 }
 .masters-doc__table thead th {
-  background: #eeeeee;
+  background: var(--color-print-head-bg);
   text-align: center;
   white-space: normal;
 }
@@ -88,7 +88,7 @@
 }
 .masters-doc__table--kv th {
   width: 9.5em;
-  background: #eeeeee;
+  background: var(--color-print-head-bg);
   white-space: nowrap;
 }
 .masters-doc__cell--right {
@@ -107,7 +107,7 @@
   white-space: pre !important;
 }
 .masters-doc__row--bold > td {
-  background: #f6f6f6;
+  background: var(--color-surface-alt);
   font-weight: 700;
 }
 .masters-doc__notes {
@@ -117,7 +117,7 @@
 }
 .masters-doc__footer {
   margin-top: var(--space-5);
-  color: #444444;
+  color: var(--color-print-text-muted);
   font-size: 0.85rem;
   text-align: right;
 }
@@ -182,7 +182,7 @@ html.masters-print-open body {
   .masters-print {
     position: static !important;
     display: block !important;
-    background: #ffffff !important;
+    background: var(--color-print-paper) !important;
   }
   .masters-print__scroll {
     padding: 0 !important;
@@ -218,10 +218,10 @@ html.masters-print-open body {
     break-after: avoid;
   }
   .masters-doc__unconfirmed {
-    color: #000000 !important;
+    color: var(--color-print-text) !important;
   }
   .masters-doc__stamp {
-    border-color: #000000 !important;
+    border-color: var(--color-print-border) !important;
   }
 }
 

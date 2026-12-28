@@ -1,16 +1,25 @@
 /**
  * E-06 완료: 제출 완료 안내와 제출 시각, 읽기 전용 내 평가표, [내 평가표 출력], 변경 요청으로 가는 길.
- * 평가표에는 내가 입력한 점수와 의견만 있다.
+ * 평가표에는 내가 입력한 점수와 의견만 있다. 출력한 사실은 인쇄 창을 열기 직전에 기록한다.
  */
+import { api } from '../../api'
 import { useAuth, paths } from '../../app'
 import { useEvalProject } from '../../features/eval/evalContext'
 import '../../features/eval/eval.css'
 import { ScoreSheet } from '../../features/eval/ScoreSheet'
+import { useRunAction } from '../../hooks'
 import { BottomBar, Button, ButtonLink, Notice, formatDateTimeLong, statusLabel } from '../../ui'
 
 export default function DonePage() {
   const { view, projectId } = useEvalProject()
   const { user } = useAuth()
+  const { run, pending } = useRunAction()
+
+  /** 기록하지 못하면(제외되었거나 로그인이 끊긴 경우 등) 출력하지 않고 이유를 알린다. */
+  async function print() {
+    const result = await run(() => api.logExport(projectId, 'EVALUATION_SHEET', 'PDF'), { notify: false })
+    if (result.ok) window.print()
+  }
 
   const submittedTimes = view.evaluations
     .map((evaluation) => evaluation.submittedAt)
@@ -59,7 +68,7 @@ export default function DonePage() {
         <ButtonLink to={paths.eval.project(projectId, 'change-request')} size="lg">
           점수를 고쳐야 합니다(변경 요청)
         </ButtonLink>
-        <Button variant="primary" size="lg" onClick={() => window.print()}>
+        <Button variant="primary" size="lg" loading={pending} onClick={() => void print()}>
           내 평가표 출력
         </Button>
       </BottomBar>

@@ -79,7 +79,7 @@ function DraftOpenCard({ project, unsaved, onGoInfo }: OpenControlCardProps) {
     const { confirmed } = await confirm({
       title: '평가 개시',
       message:
-        '평가를 개시합니다.\n개시하면 평가항목, 배점, 평가등급, 집계 방식이 잠기고, 배정된 평가위원이 로그인해 평가를 시작할 수 있습니다.\n참가업체와 제안서도 더 바꿀 수 없습니다(업체 제외는 가능).',
+        '평가를 개시합니다.\n개시하면 평가항목, 배점, 입력 방식, 평가등급, 집계 방식이 잠기고, 배정된 평가위원이 로그인해 평가를 시작할 수 있습니다.\n참가업체와 제안서도 더 바꿀 수 없습니다(업체 제외는 가능).',
       confirmLabel: '평가 개시',
     })
     if (!confirmed) return
@@ -126,15 +126,19 @@ function CancelOpenCard({ project }: { project: Project }) {
   // 입력된 평가가 있는지는 진행현황으로 미리 본다(점수는 들어 있지 않다). 최종 판단은 API가 한다.
   const progress = useApiQuery(() => api.getProgress(project.id), [project.id])
 
+  // 입력했다가 모두 지운 평가표(작성 중이지만 채운 문항이 없음)는 입력된 평가로 보지 않는다.
+  // 의견만 적힌 평가는 여기서 알 수 없어 API가 거부한다.
   const started =
-    progress.data?.rows.some((row) => row.cells.some((cell) => cell.state !== 'NOT_STARTED')) ?? false
+    progress.data?.rows.some((row) =>
+      row.cells.some((cell) => cell.state === 'SUBMITTED' || cell.state === 'REOPENED' || cell.filled > 0),
+    ) ?? false
   const checking = progress.data === undefined && progress.loading
 
   async function cancel() {
     const { confirmed } = await confirm({
       title: '개시 취소',
       message:
-        '평가 개시를 취소하고 준비 상태로 되돌립니다.\n평가위원에게는 이 사업이 보이지 않게 되고, 평가기준과 참가업체를 다시 고칠 수 있습니다.',
+        '평가 개시를 취소하고 준비 상태로 되돌립니다.\n평가위원에게는 이 사업이 보이지 않게 되고, 평가기준과 참가업체를 다시 고칠 수 있습니다.\n이미 받은 이해충돌 확인서는 무효가 되어 다시 개시한 뒤에 새로 받습니다. 보안서약서는 그대로 유효합니다.',
       tone: 'danger',
       confirmLabel: '개시 취소',
       cancelLabel: '닫기',
@@ -147,7 +151,7 @@ function CancelOpenCard({ project }: { project: Project }) {
     <Card title="평가 개시">
       <div className="stack">
         <Notice tone="success">
-          {formatDateTime(project.openedAt)}에 평가를 개시했습니다. 평가항목, 배점, 평가등급, 집계 방식은 잠겨 있습니다.
+          {formatDateTime(project.openedAt)}에 평가를 개시했습니다. 평가항목, 배점, 입력 방식, 평가등급, 집계 방식은 잠겨 있습니다.
         </Notice>
         <div className="setup-open-bar">
           <span className="setup-reason">
@@ -156,7 +160,7 @@ function CancelOpenCard({ project }: { project: Project }) {
             ) : started ? (
               '평가위원이 이미 평가를 입력해 개시를 취소할 수 없습니다.'
             ) : (
-              '입력된 평가가 하나도 없을 때만 취소할 수 있습니다. 취소하면 준비 상태로 돌아가 평가기준을 다시 고칠 수 있습니다.'
+              '점수나 의견이 입력된 평가가 하나도 없을 때만 취소할 수 있습니다. 취소하면 준비 상태로 돌아가 평가기준을 다시 고칠 수 있습니다.'
             )}
           </span>
           <Button variant="danger" onClick={cancel} loading={pending} disabled={checking || started}>

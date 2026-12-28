@@ -7,6 +7,7 @@ import { createMemoryFileStore } from './files'
 import { createMockApi, demoAccounts, demoScenarios, seedDemoData } from './index'
 import { regenerateSampleProposal } from './seed'
 import { DB_KEY, StorageRuleError, createMemoryStorage, loadDb, mutateDb } from './store'
+import type { Db } from './store'
 import { expectApiError, openBrowser } from './testkit'
 
 const PROJECT = 1
@@ -108,6 +109,28 @@ describe('저장소 규칙', () => {
     ).toThrow(StorageRuleError)
   })
 
+  it('확정 버전은 취소만 기록할 수 있고 확정 시점의 평가기준과 설정은 바꾸거나 지울 수 없다', async () => {
+    const browser = await openBrowser('ALL_SUBMITTED')
+    const admin = await browser.as('admin1')
+    await admin.confirmResults(PROJECT)
+    const before = browser.db().resultVersions
+    const changes: ((db: Db) => void)[] = [
+      (db) => (db.resultVersions[0].settingsSnapshot.criteria[1].maxScore = 1),
+      (db) => (db.resultVersions[0].settingsSnapshot.settings.trimMode = 'NONE'),
+      (db) => (db.resultVersions[0].evaluatorCount = 3),
+      (db) => (db.resultVersions[0].confirmedAt = '2020-01-01T00:00:00.000Z'),
+      (db) => db.resultVersions.pop(),
+    ]
+    for (const change of changes) {
+      expect(() => mutateDb(browser.storage, change)).toThrow(StorageRuleError)
+      expect(() => mutateDb(browser.storage, change)).toThrow('resultVersions:')
+    }
+    expect(browser.db().resultVersions).toEqual(before)
+
+    await admin.cancelConfirm(PROJECT, '입찰가격 오기')
+    expect(browser.db().resultVersions[0]).toMatchObject({ ...before[0], status: 'CANCELLED', cancelReason: '입찰가격 오기', cancelledBy: expect.anything(), cancelledAt: expect.any(String) })
+  })
+
   it('제출된 평가의 점수와 개시 후의 평가기준은 저장소에서도 막는다', async () => {
     const browser = await openBrowser('IN_PROGRESS')
     const submitted = browser.db().evaluations.find((row) => row.status === 'SUBMITTED')!
@@ -146,6 +169,96 @@ describe('저장소 규칙', () => {
   })
 })
 
+describe('저장소의 CHECK와 UNIQUE 제약', () => {
+  it('음수 점수, 정해지지 않은 선택값, 부서가 맞지 않는 관리자는 저장되지 않는다', async () => {
+    const browser = await openBrowser('IN_PROGRESS')
+    const before = browser.storage.getItem(DB_KEY)
+    const draftScore = (db: Db) => db.scores.find((row) => db.evaluations.some((item) => item.id === row.evaluationId && item.status === 'DRAFT'))!
+    const changes: [string, (db: Db) => void][] = [
+      ['scores.score', (db) => (draftScore(db).score = -1)],
+      ['quant_scores.score', (db) => (db.quantScores[0].score = -0.5)],
+      ['quant_scores.score', (db) => (db.quantScores[0].score = Number.NaN)],
+      ['manual_price_score', (db) => (db.projectVendors[0].manualPriceScore = -1)],
+      ['users.role', (db) => ((db.users[0] as { role: string }).role = 'OWNER')],
+      ['project_vendors.status', (db) => ((db.projectVendors[0] as { status: string }).status = 'GONE')],
+      ['evaluations.status', (db) => ((db.evaluations.at(-1) as { status: string }).status = 'DONE')],
+      ['users.department_id', (db) => (db.users.find((row) => row.role === 'DEPT_ADMIN')!.departmentId = null)],
+      ['users.department_id', (db) => (db.users.find((row) => row.role === 'ADMIN')!.departmentId = 1)],
+    ]
+    for (const [column, change] of changes) {
+      expect(() => mutateDb(browser.storage, change), column).toThrow(StorageRuleError)
+      expect(() => mutateDb(browser.storage, change)).toThrow(column)
+    }
+    expect(browser.storage.getItem(DB_KEY)).toBe(before)
+  })
+
+  it('부서명, 사업자등록번호, 산식 이름, 서약 양식의 버전, 외부 인증 식별자는 겹칠 수 없다', async () => {
+    const browser = await openBrowser('IN_PROGRESS')
+    const before = browser.storage.getItem(DB_KEY)
+    const changes: [string, (db: Db) => void][] = [
+      ['departments', (db) => (db.departments[0].name = db.departments[1].name)],
+      ['vendors', (db) => (db.vendors[0].businessNo = db.vendors[1].businessNo)],
+      ['price_formula_templates', (db) => (db.priceFormulaTemplates[0].name = db.priceFormulaTemplates[1].name)],
+      ['pledge_templates', (db) => db.pledgeTemplates.push({ ...db.pledgeTemplates[0], id: 99, isActive: false })],
+      ['users', (db) => db.users.slice(0, 2).forEach((row) => Object.assign(row, { authProvider: 'SSO', externalId: 'same' }))],
+    ]
+    for (const [table, change] of changes) {
+      expect(() => mutateDb(browser.storage, change), table).toThrow(StorageRuleError)
+      expect(() => mutateDb(browser.storage, change)).toThrow(`${table}:`)
+    }
+    expect(browser.storage.getItem(DB_KEY)).toBe(before)
+    // 비어 있는 사업자등록번호는 여러 곳이어도 된다.
+    mutateDb(browser.storage, (db) => db.vendors.forEach((row) => (row.businessNo = null)))
+    expect(browser.db().vendors.map((row) => row.businessNo)).toEqual([null, null, null])
+  })
+
+  it('개시한 사업의 발주부서와 등급 점수 방식은 바꿀 수 없고, 확정 시점에 보관한 이름도 고칠 수 없다', async () => {
+    const browser = await openBrowser('ALL_SUBMITTED')
+    expect(() => mutateDb(browser.storage, (db) => (db.projects[0].departmentId = 1))).toThrow(StorageRuleError)
+    expect(() => mutateDb(browser.storage, (db) => (db.projects[0].gradeInputMode = 'SCORE'))).toThrow(StorageRuleError)
+    expect(() => mutateDb(browser.storage, (db) => (db.criteria[1].scoringMethod = 'DIRECT'))).toThrow(StorageRuleError)
+    await (await browser.as('admin1')).confirmResults(PROJECT)
+    expect(() => mutateDb(browser.storage, (db) => (db.resultExtras[0].vendors[0].vendorName = '바꿈'))).toThrow(StorageRuleError)
+  })
+
+  it('부서 소속 위원과 사업의 부서가 어긋나는 배정, 계정 변경, 발주부서 변경은 저장되지 않는다', async () => {
+    const browser = await openBrowser('READY')
+    // 샘플 사업(id 1)은 정보전산원(부서 2)의 사업이고, 평가위원1(userId 3)이 배정되어 있다.
+    const before = browser.storage.getItem(DB_KEY)
+    const user = (db: Db) => db.users.find((row) => row.id === 3)!
+    const changes: ((db: Db) => void)[] = [
+      (db) => (user(db).departmentId = 1),
+      (db) => {
+        db.projectEvaluators.find((row) => row.userId === 3)!.status = 'EXCLUDED'
+        user(db).departmentId = 1
+      },
+      (db) => {
+        user(db).departmentId = 2
+        db.projects[0].departmentId = 1
+      },
+    ]
+    for (const change of changes) {
+      expect(() => mutateDb(browser.storage, change)).toThrow('project_evaluators: ')
+      expect(browser.storage.getItem(DB_KEY)).toBe(before)
+    }
+    mutateDb(browser.storage, (db) => (user(db).departmentId = 2))
+    expect(user(browser.db()).departmentId).toBe(2)
+  })
+
+  it('이전 형식(v1)의 자료는 읽지 않고 그대로 남겨 둔다', async () => {
+    const storage = createMemoryStorage()
+    const old = JSON.stringify({ schemaVersion: 1, users: [] })
+    storage.setItem('evalone:db:v1', old)
+    // 새 키에 옛 형식이 들어 있어도 읽지 않는다.
+    storage.setItem(DB_KEY, old)
+    expect(DB_KEY).toBe('evalone:db:v2')
+    const api = createMockApi({ storage, sessionStorage: createMemoryStorage(), fileStore: createMemoryFileStore(), delayMs: false })
+    expect(await api.me()).toBeNull()
+    expect(loadDb(storage)).toMatchObject({ schemaVersion: 2, departments: [{ name: '총무처 구매팀' }, { name: '정보전산원' }] })
+    expect(storage.getItem('evalone:db:v1')).toBe(old)
+  })
+})
+
 describe('해시', () => {
   it('자바스크립트 SHA-256은 표준 값과 같고 WebCrypto 경로와 같은 값을 낸다', async () => {
     expect(sha256HexJs(utf8Bytes(''))).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
@@ -167,7 +280,7 @@ describe('로그인과 계정', () => {
     const browser = await openBrowser('IN_PROGRESS')
     const adminTab = await browser.as('admin1')
     const evaluatorTab = await browser.as('eval2')
-    expect(await adminTab.me()).toMatchObject({ loginId: 'admin1', name: '구매담당1', role: 'ADMIN', evaluatorType: null, mustChangePassword: false })
+    expect(await adminTab.me()).toMatchObject({ loginId: 'admin1', name: '전체관리자1', role: 'ADMIN', evaluatorType: null, mustChangePassword: false })
     expect(await evaluatorTab.me()).toMatchObject({ loginId: 'eval2', name: '평가위원2', role: 'EVALUATOR', evaluatorType: 'INTERNAL' })
 
     await evaluatorTab.logout()
@@ -208,7 +321,7 @@ describe('로그인과 계정', () => {
   it('새 계정은 임시 비밀번호로 로그인해 비밀번호를 바꾼 뒤에야 쓸 수 있다', async () => {
     const browser = await openBrowser('IN_PROGRESS')
     const admin = await browser.as('admin1')
-    const input = { loginId: 'eval8', name: '평가위원8', role: 'EVALUATOR' as const, evaluatorType: 'EXTERNAL' as const, affiliation: '△△대학교 통계학과', position: null, phone: null, email: null }
+    const input = { loginId: 'eval8', name: '평가위원8', role: 'EVALUATOR' as const, evaluatorType: 'EXTERNAL' as const, departmentId: null, affiliation: '△△대학교 통계학과', position: null, phone: null, email: null }
     await expectApiError(admin.createUser({ ...input, loginId: 'eval1' }), 'VALIDATION')
     await expectApiError(admin.createUser({ ...input, evaluatorType: null }), 'VALIDATION')
     const issued = await admin.createUser(input)
@@ -234,8 +347,8 @@ describe('로그인과 계정', () => {
     await expectApiError(browser.tab().login('eval8', 'new-password-1'), 'UNAUTHENTICATED')
     expect((await browser.tab().login('eval8', reset.tempPassword)).mustChangePassword).toBe(true)
 
-    const updated = await admin.updateUser(issued.user.id, { name: '평가위원8', evaluatorType: 'INTERNAL', affiliation: '○○대학교 통계학과', position: '교수', phone: null, email: null })
-    expect(updated).toMatchObject({ evaluatorType: 'INTERNAL', position: '교수' })
+    const updated = await admin.updateUser(issued.user.id, { name: '평가위원8', evaluatorType: 'INTERNAL', departmentId: null, affiliation: '통계학과', position: '교수', phone: null, email: null })
+    expect(updated.user).toMatchObject({ evaluatorType: 'INTERNAL', position: '교수' })
     const actions = (await admin.listAuditLogs()).map((row) => row.action)
     expect(actions).toEqual(expect.arrayContaining(['USER_CREATE', 'USER_UPDATE', 'PASSWORD_CHANGE', 'PASSWORD_RESET']))
   })
@@ -302,8 +415,18 @@ describe('자료 변경 알림과 샘플 자료', () => {
     expect(db.projects[0]).toMatchObject({ code: '2027-001', name: '2027학년도 학사정보시스템 고도화 사업', status: 'OPEN', estimatedPrice: 500_000_000, budgetAmount: 550_000_000 })
     expect(db.evaluations.filter((row) => row.status === 'SUBMITTED')).toHaveLength(15)
 
-    // 시연 계정 9개가 모두 비밀번호 변경 없이 로그인된다.
-    expect(demoAccounts.map((account) => account.loginId)).toEqual(['admin1', 'admin2', 'eval1', 'eval2', 'eval3', 'eval4', 'eval5', 'eval6', 'eval7'])
+    // 부서관리자 두 명 중 한 명(dept1)만 샘플 사업의 부서에 속한다. 평가위원7만 이메일이 없다.
+    expect(db.projects[0].departmentId).toBe(db.users.find((row) => row.loginId === 'dept1')?.departmentId)
+    expect(db.users.filter((row) => row.email === null).map((row) => row.loginId)).toEqual(['eval7'])
+    expect(demoAccounts.map((account) => account.roleLabel).slice(0, 5)).toEqual([
+      '전체관리자',
+      '전체관리자',
+      '부서관리자(정보전산원)',
+      '부서관리자(총무처 구매팀)',
+      '평가위원(내부)',
+    ])
+    // 시연 계정 11개가 모두 비밀번호 변경 없이 로그인된다.
+    expect(demoAccounts.map((account) => account.loginId)).toEqual(['admin1', 'admin2', 'dept1', 'dept2', 'eval1', 'eval2', 'eval3', 'eval4', 'eval5', 'eval6', 'eval7'])
     for (const account of demoAccounts) {
       const session = await api.login(account.loginId, account.password)
       expect(session).toMatchObject({ name: account.name, mustChangePassword: false })
@@ -336,7 +459,8 @@ describe('자료 변경 알림과 샘플 자료', () => {
       const storage = createMemoryStorage()
       await seedDemoData(scenario.key, { storage, fileStore: createMemoryFileStore(), now: () => new Date('2027-01-12T01:00:00.000Z') })
       const db = loadDb(storage)
-      expect(db.users).toHaveLength(9)
+      expect(db.users).toHaveLength(11)
+      expect(db.departments.map((row) => row.name)).toEqual(['총무처 구매팀', '정보전산원'])
       expect(db.vendors.map((row) => row.name)).toEqual(['가나정보기술', '다라시스템즈', '마바소프트'])
       expect(db.projectVendors.map((row) => row.bidPrice)).toEqual([470_000_000, 432_000_000, 398_000_000])
       expect(db.projectEvaluators).toHaveLength(7)

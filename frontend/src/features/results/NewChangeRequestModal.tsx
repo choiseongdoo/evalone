@@ -92,8 +92,8 @@ export function NewChangeRequestModal({ projectId, requests, onClose }: NewChang
         {(data) => (
           <form id={formId} className="stack" onSubmit={(e) => void submit(e)} noValidate>
             <Notice tone="info">
-              평가위원을 대신해 등록하는 요청입니다. 관리자가 등록한 요청은 <strong>다른 관리자</strong>가 승인해야 하며, 승인되면
-              해당 평가가 다시 열려 위원이 점수를 고칠 수 있습니다.
+              평가위원을 대신해 등록하는 요청입니다. 관리자가 등록한 요청은 <strong>다른 관리자</strong>가 승인해야 하며(부서에
+              관리자가 한 명이면 전체관리자가 승인합니다), 승인되면 해당 평가가 다시 열려 위원이 점수를 고칠 수 있습니다.
             </Notice>
             {data.length === 0 ? (
               <Notice tone="warning">최종제출된 평가가 없어 변경 요청을 등록할 수 없습니다.</Notice>

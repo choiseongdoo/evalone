@@ -61,7 +61,7 @@
 .ui-button--sm {
   min-height: var(--control-height-sm);
   padding: 0 0.65rem;
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
 }
 .ui-button--lg {
   min-height: var(--control-height-lg);
@@ -116,7 +116,7 @@
 .ui-card__description {
   margin-top: 2px;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
 }
 .ui-card__actions {
   display: flex;
@@ -154,11 +154,11 @@
 }
 .ui-field__hint {
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
 }
 .ui-field__error {
   color: var(--color-danger);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   font-weight: 600;
 }
 
@@ -184,7 +184,7 @@
 }
 .ui-input::placeholder,
 .ui-textarea::placeholder {
-  color: #7d8794;
+  color: var(--color-text-placeholder);
 }
 .ui-input:disabled,
 .ui-select:disabled,
@@ -236,13 +236,13 @@
   margin-top: var(--space-1);
   min-height: 1.3em;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   text-align: right;
 }
 .ui-textarea__count {
   margin-top: 2px;
   color: var(--color-text-muted);
-  font-size: 0.8rem;
+  font-size: var(--font-size-xs);
   text-align: right;
 }
 
@@ -274,7 +274,7 @@
 .ui-checkbox__hint {
   display: block;
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
 }
 .ui-radio-group {
   display: flex;
@@ -316,7 +316,7 @@
   margin: 0;
   opacity: 0;
 }
-.ui-radio-group--button .ui-radio:hover:not(.ui-radio--disabled) {
+.ui-radio-group--button .ui-radio:hover:not(.ui-radio--disabled):not(:has(input:checked)) {
   background: var(--color-primary-soft);
 }
 .ui-radio-group--button .ui-radio:has(input:checked) {
@@ -336,6 +336,24 @@
 }
 
 /* ------------------------------------------------------------------ 표 */
+.ui-table-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+/* 오른쪽에 가려진 열이 있다는 표시. 끝까지 밀면 사라진다. */
+.ui-table-wrap--more::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  z-index: 3;
+  width: 1.75rem;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: linear-gradient(to right, transparent, var(--color-scroll-hint));
+  pointer-events: none;
+}
 .ui-table-scroll {
   /* 안쪽의 .visually-hidden(position: absolute)이 스크롤 영역 밖으로 빠져나가 화면 전체를 넓히지 않게 한다. */
   position: relative;
@@ -349,12 +367,12 @@
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.95rem;
+  font-size: var(--font-size-table);
 }
 .ui-table caption {
   padding: var(--space-2) var(--space-3);
   color: var(--color-text-muted);
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
   text-align: left;
   caption-side: top;
 }
@@ -440,7 +458,7 @@
   border-radius: 999px;
   background: var(--color-neutral-soft);
   color: var(--color-text);
-  font-size: 0.85rem;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -506,13 +524,13 @@
 }
 .ui-tabs__tab--disabled,
 .ui-tabs__tab:disabled {
-  color: #8a94a1;
+  color: var(--color-text-disabled);
   cursor: not-allowed;
 }
 .ui-tabs__tab--disabled:hover,
 .ui-tabs__tab:disabled:hover {
   background: transparent;
-  color: #8a94a1;
+  color: var(--color-text-disabled);
 }
 .ui-tabs__tab:focus-visible {
   outline-offset: -3px;
@@ -640,13 +658,58 @@
 .ui-toast--info {
   border-left-color: var(--color-info);
 }
+/* 알림과 안내문의 종류 표시. 색만으로 구분하지 않도록 기호를 붙인다. 뜻은 문구에 있으므로 화면낭독기에는 읽히지 않게 한다. */
+.ui-toast::before,
+.ui-notice::before {
+  content: 'i';
+  content: 'i' / '';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: flex-start;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--color-info);
+  color: var(--color-text-inverse);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.ui-toast--success::before,
+.ui-notice--success::before {
+  content: '✓';
+  content: '✓' / '';
+  background: var(--color-success);
+}
+.ui-notice--warning::before {
+  content: '!';
+  content: '!' / '';
+  background: var(--color-brand-yellow);
+  color: var(--color-text);
+}
+.ui-toast--error::before,
+.ui-notice--danger::before {
+  content: '✕';
+  content: '✕' / '';
+  background: var(--color-danger);
+}
+.ui-notice--neutral::before {
+  background: var(--color-brand-gray);
+}
 .ui-toast__message {
   flex: 1 1 auto;
   white-space: pre-line;
 }
 .ui-toast__close {
   flex: none;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  /* 누르는 영역만 넓히고 알림의 높이는 늘리지 않는다 */
+  margin: calc((1lh - var(--control-height-sm)) / 2) calc(-1 * var(--space-2)) calc((1lh - var(--control-height-sm)) / 2) 0;
   border: 0;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--color-text-muted);
   font-size: 1.1rem;
@@ -746,7 +809,7 @@
 .ui-page-header__back {
   display: inline-block;
   margin-bottom: var(--space-1);
-  font-size: 0.9rem;
+  font-size: var(--font-size-sm);
   text-decoration: none;
 }
 .ui-page-header__back:hover {
@@ -863,10 +926,10 @@ a.ui-stepper__link:hover {
 .ui-stepper__step--done {
   color: var(--color-text);
 }
+/* 끝난 단계는 테두리와 ✓만, 지금 단계는 채운 원으로 그려 색을 구분하지 못해도 알 수 있게 한다 */
 .ui-stepper__step--done .ui-stepper__number {
   border-color: var(--color-success);
-  background: var(--color-success);
-  color: var(--color-text-inverse);
+  color: var(--color-success);
 }
 .ui-stepper__step--current {
   color: var(--color-primary);
@@ -896,7 +959,7 @@ a.ui-stepper__link:hover {
   border-bottom: 0;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--color-surface);
-  box-shadow: 0 -4px 14px rgb(16 24 36 / 0.1);
+  box-shadow: var(--shadow-up);
 }
 .ui-bottom-bar--warning {
   border-color: var(--color-warning-border);

@@ -4,9 +4,9 @@
  * 서식은 기존 수기·엑셀 서식을 받기 전까지 쓰는 기본 서식이다(docs/03-screens.md A-11).
  */
 import type { EvaluationSheet, ReportData } from '../../../api'
-import { criteriaTotals, leafCriteria } from '../../../domain/scoring'
+import { criteriaTotals, gradeScoreOf, leafCriteria } from '../../../domain/scoring'
 import { LABELS } from '../../../domain/types'
-import type { Criterion, Id, PriceCalcTrace, PriceFormula, ProjectSettings, VendorAggregate } from '../../../domain/types'
+import type { Criterion, GradeLevel, Id, PriceCalcTrace, PriceFormula, ProjectSettings, VendorAggregate } from '../../../domain/types'
 import { formatDateTime, formatMoney, formatMoneyKorean, formatNumber, formatScore } from '../../../ui/format'
 import type { DocBlock, DocCell, DocColumn, DocPage, DocRow, DocTable } from './docModel'
 
@@ -87,7 +87,8 @@ function criterionRows(criteria: Criterion[]): { criterion: Criterion; section: 
 /** 평가표 한 장(위원 1명 × 업체 1곳) */
 export function buildEvaluationSheetPage(sheet: EvaluationSheet, stamp: PrintStamp): DocPage {
   const { project, evaluation } = sheet
-  const byGrade = project.scoringMethod === 'GRADE'
+  // 입력 방식은 문항마다 다르다. 등급을 고르는 문항이 하나라도 있으면 등급 열을 두고, 직접 입력 문항은 "-"로 둔다.
+  const byGrade = sheet.criteria.some((criterion) => criterion.scoringMethod === 'GRADE')
   const scoreByCriterion = new Map(sheet.scores.map((score) => [score.criterionId, score]))
   const gradeLabel = new Map(sheet.gradeLevels.map((grade) => [grade.id, grade.label]))
 
@@ -212,7 +213,8 @@ export function buildTallyTable(data: ReportData): DocTable {
     for (const id of evaluatorIds) {
       const total = vendor.evaluatorTotals.find((row) => row.projectEvaluatorId === id)
       if (total?.trimmed) anyTrimmed = true
-      cells.push({ kind: 'score', value: total?.total ?? null, decimals, paren: total?.trimmed != null })
+      // 위원 합계는 자릿수를 맞추지 않는 값이다. 화면의 집계표와 같게 있는 자릿수를 그대로 보여준다.
+      cells.push({ kind: 'number', value: total?.total ?? null, paren: total?.trimmed != null })
     }
     cells.push({ kind: 'score', value: vendor.qualScore, decimals })
     if (hasQuant) {
@@ -493,6 +495,7 @@ export function buildTallyPage(data: ReportData, stamp: PrintStamp): DocPage {
       items: [
         { label: '사업명', value: data.project.name },
         { label: '사업번호', value: data.project.code },
+        { label: '발주부서', value: orDash(data.departmentName) },
         { label: '평가 일시', value: formatDateTime(data.project.evalAt, '미정') },
         { label: '최고·최저점 제외', value: trimText(data) },
         { label: '소수점 처리', value: `소수 ${settings.decimalPlaces}자리, ${LABELS.roundingMode[settings.roundingMode]}` },
@@ -540,21 +543,61 @@ function confirmBlocks(data: ReportData, heading: string): DocBlock[] {
   ]
 }
 
-function criteriaTable(data: ReportData): DocTable {
+function sortedGrades(data: ReportData): GradeLevel[] {
+  return [...data.gradeLevels].sort((a, b) => a.sortOrder - b.sortOrder)
+}
+
+/** 등급을 골라 점수를 주는 정성 문항 */
+function gradeLeaves(data: ReportData): Criterion[] {
+  return leafCriteria(data.criteria).filter((criterion) => criterion.scoringMethod === 'GRADE')
+}
+
+/** 평가항목, 배점, 정성 문항의 입력 방식과 등급별 점수 */
+export function buildCriteriaTable(data: ReportData): DocTable {
+  const { gradeInputMode } = settingsOf(data)
+  const grades = gradeLeaves(data).length > 0 ? sortedGrades(data) : []
   const rows: DocRow[] = criterionRows(data.criteria).map(({ criterion, section, item }) => ({
-    cells: [section, item, LABELS.evalType[criterion.evalType], { kind: 'number', value: criterion.maxScore }],
+    cells: [
+      section,
+      item,
+      LABELS.evalType[criterion.evalType],
+      { kind: 'number', value: criterion.maxScore },
+      criterion.scoringMethod === null ? '-' : LABELS.scoringMethod[criterion.scoringMethod],
+      ...grades.map((grade): DocCell => {
+        if (criterion.scoringMethod !== 'GRADE') return '-'
+        return { kind: 'number', value: gradeScoreOf(criterion, grade, gradeInputMode) }
+      }),
+    ],
   }))
   const { qualMax, quantMax, priceMax } = data.aggregate
   rows.push({
-    cells: ['합계', `정성 ${formatNumber(qualMax)} / 정량 ${formatNumber(quantMax)} / 가격 ${formatNumber(priceMax)}`, '', { kind: 'number', value: criteriaTotals(data.criteria).all }],
+    cells: ['합계', `정성 ${formatNumber(qualMax)} / 정량 ${formatNumber(quantMax)} / 가격 ${formatNumber(priceMax)}`, '', { kind: 'number', value: criteriaTotals(data.criteria).all }, '', ...grades.map(() => '')],
     bold: true,
   })
   return {
     caption: '평가항목과 배점',
-    columns: [{ header: '평가부문' }, { header: '평가항목' }, { header: '유형', align: 'center' }, { header: '배점', align: 'right' }],
+    columns: [
+      { header: '평가부문' },
+      { header: '평가항목' },
+      { header: '유형', align: 'center' },
+      { header: '배점', align: 'right' },
+      { header: '입력 방식', align: 'center' },
+      ...grades.map((grade) => ({ header: grade.label, align: 'right' }) satisfies DocColumn),
+    ],
     rows,
     mergeFirstColumn: true,
+    notes: grades.length > 0 ? ['등급 이름 아래의 숫자는 그 등급을 골랐을 때 문항마다 받는 점수입니다.'] : [],
   }
+}
+
+/** 예: 등급 선택 5문항, 점수 직접 입력 2문항 */
+function scoringMethodText(data: ReportData): string {
+  const leaves = leafCriteria(data.criteria).filter((criterion) => criterion.evalType === 'QUAL')
+  const parts = (['GRADE', 'DIRECT'] as const)
+    .map((method) => ({ method, count: leaves.filter((criterion) => criterion.scoringMethod === method).length }))
+    .filter((part) => part.count > 0)
+    .map((part) => `${LABELS.scoringMethod[part.method]} ${part.count}문항`)
+  return parts.length > 0 ? parts.join(', ') : '정성 문항 없음'
 }
 
 export function buildResultReportPage(data: ReportData, stamp: PrintStamp): DocPage {
@@ -567,7 +610,7 @@ export function buildResultReportPage(data: ReportData, stamp: PrintStamp): DocP
   const overview = [
     { label: '사업번호', value: project.code },
     { label: '사업명', value: project.name },
-    { label: '발주부서', value: orDash(project.department) },
+    { label: '발주부서', value: orDash(data.departmentName) },
     { label: '사업예산', value: moneyText(budgetAmount) },
     { label: '추정가격', value: moneyText(estimatedPrice) },
     { label: '평가 일시', value: formatDateTime(project.evalAt, '미정') },
@@ -577,7 +620,7 @@ export function buildResultReportPage(data: ReportData, stamp: PrintStamp): DocP
 
   const criteriaSummary = [
     { label: '총점', value: `${formatNumber(settings.totalScore)}점` },
-    { label: '점수 입력 방식', value: LABELS.scoringMethod[settings.scoringMethod] },
+    { label: '정성 문항 입력 방식', value: scoringMethodText(data) },
     { label: '최고·최저점 제외', value: trimText(data) },
     { label: '소수점 처리', value: `소수 ${settings.decimalPlaces}자리, ${LABELS.roundingMode[settings.roundingMode]}` },
     { label: '동점 처리 기준', value: LABELS.tieBreakRule[settings.tieBreakRule] },
@@ -589,13 +632,15 @@ export function buildResultReportPage(data: ReportData, stamp: PrintStamp): DocP
           : `기술 배점의 ${formatNumber(settings.negotiationThresholdRate)}% 이상`,
     },
   ]
-  if (settings.scoringMethod === 'GRADE' && data.gradeLevels.length > 0) {
+  if (gradeLeaves(data).length > 0) {
+    const grades = sortedGrades(data)
     criteriaSummary.push({
       label: '평가등급',
-      value: [...data.gradeLevels]
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((grade) => `${grade.label} ${formatNumber(grade.ratio)}%`)
-        .join(', '),
+      // 점수로 입력한 사업에서는 비율을 계산에 쓰지 않으므로 적지 않는다.
+      value:
+        settings.gradeInputMode === 'RATIO'
+          ? `${LABELS.gradeInputMode.RATIO}: ${grades.map((grade) => `${grade.label} ${formatNumber(grade.ratio)}%`).join(', ')}`
+          : `${LABELS.gradeInputMode.SCORE}: ${grades.map((grade) => grade.label).join(', ')} (문항별 점수는 아래 표)`,
     })
   }
 
@@ -639,7 +684,7 @@ export function buildResultReportPage(data: ReportData, stamp: PrintStamp): DocP
     },
     { type: 'heading', text: '3. 평가기준 요약' },
     { type: 'keyValues', items: criteriaSummary },
-    { type: 'table', table: criteriaTable(data) },
+    { type: 'table', table: buildCriteriaTable(data) },
     { type: 'heading', text: '4. 집계 결과' },
     { type: 'table', table: buildTallyTable(data) },
     { type: 'table', table: buildCriterionAverageTable(data) },

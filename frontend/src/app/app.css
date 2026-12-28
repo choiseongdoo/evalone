@@ -1,0 +1,19 @@
+/* 관리자 위쪽 막대의 이름과 역할. 두 줄로 쌓아 좁은 화면(768px)에서도 버튼이 밀리지 않게 한다. */
+.app-topbar__identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  max-width: 16rem;
+  line-height: 1.25;
+}
+.app-topbar__identity > * {
+  max-width: 100%;
+}
+.app-topbar__user-role {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

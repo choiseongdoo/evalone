@@ -4,6 +4,7 @@ import { LABELS } from '../domain/types'
 import type {
   ChangeRequestStatus,
   EvaluationStatus,
+  MailStatus,
   NegotiationStatus,
   ParticipationStatus,
   ProjectStatus,
@@ -68,6 +69,11 @@ const STATUS_META = {
     AGREED: { label: LABELS.negotiationStatus.AGREED, tone: 'success' },
     FAILED: { label: LABELS.negotiationStatus.FAILED, tone: 'danger' },
   } satisfies Record<NegotiationStatus, StatusMeta>,
+  mailStatus: {
+    SIMULATED: { label: LABELS.mailStatus.SIMULATED, tone: 'neutral' },
+    SENT: { label: LABELS.mailStatus.SENT, tone: 'success' },
+    FAILED: { label: LABELS.mailStatus.FAILED, tone: 'danger' },
+  } satisfies Record<MailStatus, StatusMeta>,
 } as const
 
 export type StatusKind = keyof typeof STATUS_META

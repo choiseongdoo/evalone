@@ -1,11 +1,12 @@
 /**
  * 계정 목록과 등록·수정·비밀번호 초기화·정지. A-12 평가위원 관리와 A-16 관리자 계정이 함께 쓴다.
- * 사용 예: <UserManager role="EVALUATOR" title="평가위원 관리" description="..." allowEdit allowResetPassword />
+ * 사용 예: <UserManager roles={['EVALUATOR']} noun="평가위원" title="평가위원 관리" description="..." />
  */
 import { useMemo, useState } from 'react'
 import { api } from '../../../api'
 import type { IssuedAccount } from '../../../api'
 import { useAuth } from '../../../app'
+import { josa } from '../../../domain/formula/josa'
 import { LABELS } from '../../../domain/types'
 import type { EvaluatorType, Role, User } from '../../../domain/types'
 import { useApiQuery, useRunAction } from '../../../hooks'
@@ -14,7 +15,9 @@ import {
   Button,
   Card,
   Field,
-  formatDateTime,
+  formatDate,
+  formatTime,
+  Notice,
   PageHeader,
   QueryView,
   Select,
@@ -26,42 +29,66 @@ import type { TableColumn } from '../../../ui'
 import { matchesKeyword } from '../formHelpers'
 import { IssuedAccountModal } from './IssuedAccountModal'
 import { UserFormModal } from './UserFormModal'
+import { COMMON_POOL_LABEL, COMMON_POOL_LOCKED_REASON, departmentText, manageLockedReason, matchesDepartment } from './userScope'
+import type { DepartmentFilter } from './userScope'
 import '../masters.css'
 
 export interface UserManagerProps {
-  role: Role
+  /** 이 화면에서 다루는 역할. 등록할 때도 이 가운데서 고른다. */
+  roles: Role[]
+  /** 버튼과 안내에 쓰는 이름. 예: 평가위원, 관리자 */
+  noun: string
   title: string
   description: string
-  /** 정보 수정 버튼을 둔다 */
-  allowEdit?: boolean
-  /** 비밀번호 초기화 버튼을 둔다 */
-  allowResetPassword?: boolean
 }
 
 type TypeFilter = 'ALL' | EvaluatorType
+type RoleFilter = 'ALL' | Role
 
-export function UserManager({ role, title, description, allowEdit = false, allowResetPassword = false }: UserManagerProps) {
+/** 표 한 칸에 두 값을 위아래로 보여준다. 둘 다 없으면 - */
+function TwoLines({ first, second }: { first: string | null; second: string | null }) {
+  if (first === null && second === null) return '-'
+  return (
+    <>
+      {first !== null && <div>{first}</div>}
+      {second !== null && <div className="masters-reason">{second}</div>}
+    </>
+  )
+}
+
+export function UserManager({ roles, noun, title, description }: UserManagerProps) {
   const { user: me } = useAuth()
   const confirm = useConfirm()
   const { run, pending } = useRunAction()
-  const isEvaluator = role === 'EVALUATOR'
-  const roleLabel = LABELS.role[role]
+  const isEvaluator = roles.includes('EVALUATOR')
+  const isSystemAdmin = me?.role === 'ADMIN'
+  const rolesKey = roles.join(',')
 
-  const usersQuery = useApiQuery(() => api.listUsers({ role }), [role])
+  const usersQuery = useApiQuery(async () => {
+    const [departments, ...lists] = await Promise.all([
+      api.listDepartments(),
+      ...roles.map((role) => api.listUsers({ role })),
+    ])
+    return { departments, users: lists.flat() }
+  }, [rolesKey])
   const [keyword, setKeyword] = useState('')
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL')
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL')
+  const [departmentFilter, setDepartmentFilter] = useState<DepartmentFilter>('ALL')
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
   const [issued, setIssued] = useState<{ account: IssuedAccount; reason: 'created' | 'reset' } | null>(null)
 
   const filtered = useMemo(
     () =>
-      (usersQuery.data ?? []).filter(
+      (usersQuery.data?.users ?? []).filter(
         (row) =>
+          (roleFilter === 'ALL' || row.role === roleFilter) &&
+          matchesDepartment(row, departmentFilter) &&
           (typeFilter === 'ALL' || row.evaluatorType === typeFilter) &&
           matchesKeyword(keyword, [row.name, row.loginId, row.affiliation, row.position, row.email]),
       ),
-    [usersQuery.data, keyword, typeFilter],
+    [usersQuery.data, keyword, typeFilter, roleFilter, departmentFilter],
   )
 
   function openCreate() {
@@ -106,9 +133,27 @@ export function UserManager({ role, title, description, allowEdit = false, allow
     })
   }
 
+  const departments = usersQuery.data?.departments ?? []
+  // 사용 중지된 부서에는 위원을 새로 등록할 수 없다. 부서관리자는 다른 부서를 고를 수 없으므로 등록 자체를 막는다.
+  const departmentClosed =
+    me?.role === 'DEPT_ADMIN' && departments.some((row) => row.id === me.departmentId && !row.isActive)
+  // 부서관리자에게는 자기 부서만 보인다(다른 부서의 위원은 목록에 없다).
+  const departmentFilterOptions: { value: DepartmentFilter; label: string }[] = [
+    { value: 'ALL', label: '전체' },
+    ...(isEvaluator ? [{ value: 'NONE' as const, label: COMMON_POOL_LABEL }] : []),
+    ...departments
+      .filter((row) => isSystemAdmin || row.id === me?.departmentId)
+      .map((row) => ({ value: `${row.id}` as const, label: row.name })),
+  ]
+
   const columns: TableColumn<User>[] = [
-    { key: 'name', header: '성명', nowrap: true, render: (row) => row.name },
-    { key: 'loginId', header: '아이디', nowrap: true, render: (row) => row.loginId },
+    // 관리 버튼이 가로 스크롤 없이 보이도록 두 가지씩 한 칸에 쌓는다.
+    {
+      key: 'name',
+      header: '성명 / 아이디',
+      nowrap: true,
+      render: (row) => <TwoLines first={me?.id === row.id ? `${row.name} (본인)` : row.name} second={row.loginId} />,
+    },
   ]
   if (isEvaluator) {
     columns.push({
@@ -118,12 +163,20 @@ export function UserManager({ role, title, description, allowEdit = false, allow
       nowrap: true,
       render: (row) => (row.evaluatorType ? LABELS.evaluatorType[row.evaluatorType] : '-'),
     })
+    columns.push({ key: 'department', header: '관리 부서', nowrap: true, render: (row) => departmentText(row, departments) })
+  } else {
+    columns.push({
+      key: 'role',
+      header: '역할 / 소속 부서',
+      nowrap: true,
+      render: (row) => (
+        <TwoLines first={LABELS.role[row.role]} second={row.departmentId === null ? null : departmentText(row, departments)} />
+      ),
+    })
   }
   columns.push(
-    { key: 'affiliation', header: '소속', render: (row) => row.affiliation ?? '-' },
-    { key: 'position', header: '직위', render: (row) => row.position ?? '-' },
-    { key: 'phone', header: '연락처', nowrap: true, render: (row) => row.phone ?? '-' },
-    { key: 'email', header: '이메일', render: (row) => row.email ?? '-' },
+    { key: 'affiliation', header: '소속 / 직위', render: (row) => <TwoLines first={row.affiliation} second={row.position} /> },
+    { key: 'contact', header: '연락처 / 이메일', render: (row) => <TwoLines first={row.phone} second={row.email} /> },
     {
       key: 'status',
       header: '계정 상태',
@@ -136,7 +189,13 @@ export function UserManager({ role, title, description, allowEdit = false, allow
         </span>
       ),
     },
-    { key: 'lastLogin', header: '최근 로그인', nowrap: true, render: (row) => formatDateTime(row.lastLoginAt, '없음') },
+    {
+      key: 'lastLogin',
+      header: '최근 로그인',
+      nowrap: true,
+      render: (row) =>
+        row.lastLoginAt === null ? '없음' : <TwoLines first={formatDate(row.lastLoginAt)} second={formatTime(row.lastLoginAt)} />,
+    },
     {
       key: 'actions',
       header: '관리',
@@ -144,39 +203,47 @@ export function UserManager({ role, title, description, allowEdit = false, allow
       render: (row) => {
         const isMe = me?.id === row.id
         const isSso = row.authProvider !== 'LOCAL'
+        const locked = manageLockedReason(me, row)
+        const resetReason =
+          locked ??
+          (isMe
+            ? '본인 비밀번호는 화면 위쪽의 [비밀번호 변경]에서 바꿉니다.'
+            : isSso
+              ? '통합인증(SSO) 계정은 비밀번호를 초기화할 수 없습니다.'
+              : undefined)
         return (
           <span className="masters-actions">
-            {allowEdit && (
-              <Button size="sm" onClick={() => openEdit(row)}>
-                수정
-              </Button>
-            )}
-            {allowResetPassword && (
-              <Button
-                size="sm"
-                disabled={pending || isSso}
-                title={isSso ? '통합인증(SSO) 계정은 비밀번호를 초기화할 수 없습니다.' : undefined}
-                onClick={() => void resetPassword(row)}
-              >
-                비밀번호 초기화
-              </Button>
-            )}
+            <Button size="sm" disabled={locked !== undefined} title={locked} onClick={() => openEdit(row)}>
+              수정
+            </Button>
+            <Button
+              size="sm"
+              disabled={pending || resetReason !== undefined}
+              title={resetReason}
+              onClick={() => void resetPassword(row)}
+            >
+              비밀번호 초기화
+            </Button>
             {row.isActive ? (
               <Button
                 size="sm"
                 variant="danger"
-                disabled={pending || isMe}
-                title={isMe ? '지금 로그인한 본인 계정은 정지할 수 없습니다.' : undefined}
+                disabled={pending || isMe || locked !== undefined}
+                title={locked ?? (isMe ? '지금 로그인한 본인 계정은 정지할 수 없습니다.' : undefined)}
                 onClick={() => void setActive(row, false)}
               >
                 정지
               </Button>
             ) : (
-              <Button size="sm" disabled={pending} onClick={() => void setActive(row, true)}>
+              <Button
+                size="sm"
+                disabled={pending || locked !== undefined}
+                title={locked}
+                onClick={() => void setActive(row, true)}
+              >
                 정지 해제
               </Button>
             )}
-            {isMe && row.isActive && <span className="masters-reason">본인 계정</span>}
           </span>
         )
       },
@@ -189,19 +256,48 @@ export function UserManager({ role, title, description, allowEdit = false, allow
         title={title}
         description={description}
         actions={
-          <Button variant="primary" onClick={openCreate}>
-            {roleLabel} 등록
+          <Button
+            variant="primary"
+            onClick={openCreate}
+            disabled={departmentClosed}
+            title={departmentClosed ? '소속 부서가 사용 중지되어 등록할 수 없습니다.' : undefined}
+          >
+            {noun} 등록
           </Button>
         }
       />
+      {departmentClosed && (
+        <Notice tone="warning" title={`소속 부서가 사용 중지되어 새 ${noun}${josa(noun, '을를')} 등록할 수 없습니다`}>
+          이미 등록한 위원은 그대로 관리하고 배정할 수 있습니다. 새로 등록해야 하면 전체관리자에게 문의하세요.
+        </Notice>
+      )}
 
       <QueryView query={usersQuery} loadingLabel="계정 목록을 불러오는 중입니다">
-        {(users) => (
+        {({ users }) => (
           <Card>
             <div className="stack">
               <div className="masters-filter">
-                <Field label="검색" hint="성명, 아이디, 소속, 직위, 이메일">
-                  <TextInput value={keyword} onChange={setKeyword} type="search" placeholder="검색어" />
+                <Field label="검색">
+                  <TextInput value={keyword} onChange={setKeyword} type="search" placeholder="성명, 아이디, 소속, 직위, 이메일" />
+                </Field>
+                {!isEvaluator && roles.length > 1 && (
+                  <Field label="역할">
+                    <Select<RoleFilter>
+                      value={roleFilter}
+                      onChange={setRoleFilter}
+                      options={[
+                        { value: 'ALL', label: '전체' },
+                        ...roles.map((value) => ({ value, label: LABELS.role[value] })),
+                      ]}
+                    />
+                  </Field>
+                )}
+                <Field label={isEvaluator ? '관리 부서' : '소속 부서'}>
+                  <Select<DepartmentFilter>
+                    value={departmentFilter}
+                    onChange={setDepartmentFilter}
+                    options={departmentFilterOptions}
+                  />
                 </Field>
                 {isEvaluator && (
                   <Field label="구분">
@@ -217,16 +313,17 @@ export function UserManager({ role, title, description, allowEdit = false, allow
                   </Field>
                 )}
               </div>
+              {!isSystemAdmin && <p className="text-muted text-sm">{COMMON_POOL_LOCKED_REASON}</p>}
               <p className="text-muted text-sm">
                 {filtered.length === users.length ? `전체 ${users.length}명` : `전체 ${users.length}명 중 ${filtered.length}명`}
               </p>
               <Table
-                caption={`${roleLabel} 계정`}
+                caption={`${noun} 계정`}
                 columns={columns}
                 rows={filtered}
                 rowKey={(row) => row.id}
                 stickyFirstColumn
-                empty={users.length === 0 ? `등록된 ${roleLabel} 계정이 없습니다.` : '조건에 맞는 계정이 없습니다.'}
+                empty={users.length === 0 ? `등록된 ${noun} 계정이 없습니다.` : '조건에 맞는 계정이 없습니다.'}
               />
             </div>
           </Card>
@@ -235,10 +332,11 @@ export function UserManager({ role, title, description, allowEdit = false, allow
 
       <UserFormModal
         open={formOpen}
-        role={role}
+        roles={roles}
+        departments={departments}
         editing={editing}
         onClose={() => setFormOpen(false)}
-        onCreated={(account) => setIssued({ account, reason: 'created' })}
+        onCreated={(account, reason) => setIssued({ account, reason })}
       />
       <IssuedAccountModal issued={issued?.account ?? null} reason={issued?.reason ?? 'created'} onClose={() => setIssued(null)} />
     </div>

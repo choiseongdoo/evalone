@@ -3,6 +3,9 @@
  * 기록 남기기, 여러 API가 함께 쓰는 조회·점검·집계 함수.
  *
  * 이 구현은 3단계의 서버 역할을 대신한다. 권한과 업무 규칙(AGENTS.md 5장)을 모두 여기서 검사한다.
+ *
+ * 부서 범위: 관리자용 메서드는 requireAdmin이 돌려주는 AdminScope로만 사업과 딸린 자료를 찾는다.
+ * 범위를 거치지 않는 찾기 함수(findProject 등)는 이 파일 밖으로 내보내지 않는다.
  */
 import { ApiError } from '../api/contract'
 import type {
@@ -21,7 +24,8 @@ import type {
 } from '../api/contract'
 import { computePriceScores, validatePriceFormula } from '../domain/priceFormula'
 import type { PriceResult } from '../domain/priceFormula'
-import { aggregate, criteriaTotals, leafCriteria, roundScore } from '../domain/scoring'
+import { aggregate, criteriaTotals, gradeScoreOf, leafCriteria, sumScores } from '../domain/scoring'
+import { isAdminRole } from '../domain/types'
 import type {
   AggregateResult,
   AuditAction,
@@ -36,6 +40,7 @@ import type {
   ProjectEvaluator,
   ProjectSettings,
   ProjectVendor,
+  Proposal,
   ResultItem,
   ResultVersion,
   Score,
@@ -43,7 +48,7 @@ import type {
 } from '../domain/types'
 import type { FileStore } from './files'
 import { SESSION_KEY, loadDb, mutateDb } from './store'
-import type { Db, KeyValueStore, UserRow } from './store'
+import type { Db, KeyValueStore, ResultExtra, UserRow } from './store'
 
 // ---------------------------------------------------------------------------
 // 실행 환경
@@ -128,6 +133,8 @@ export function isMoney(value: unknown): value is number {
 interface SessionData {
   userId: Id
   loginId: string
+  /** 로그인할 때의 비밀번호 솔트. 비밀번호를 정할 때마다 새로 만들므로, 달라졌으면 옛 비밀번호로 연 로그인이다. */
+  passwordSalt: string | null
 }
 
 export function setSession(ctx: Ctx, user: UserRow | null): void {
@@ -135,11 +142,11 @@ export function setSession(ctx: Ctx, user: UserRow | null): void {
     ctx.session.removeItem(SESSION_KEY)
     return
   }
-  const data: SessionData = { userId: user.id, loginId: user.loginId }
+  const data: SessionData = { userId: user.id, loginId: user.loginId, passwordSalt: user.passwordSalt }
   ctx.session.setItem(SESSION_KEY, JSON.stringify(data))
 }
 
-/** 이 탭에 로그인한 사용자. 로그인하지 않았거나 계정이 정지·삭제되었으면 null */
+/** 이 탭에 로그인한 사용자. 로그인하지 않았거나, 계정이 정지·삭제되었거나, 로그인한 뒤 비밀번호가 바뀌었으면 null */
 export function currentUser(ctx: Ctx, db: Db): UserRow | null {
   const raw = ctx.session.getItem(SESSION_KEY)
   if (raw === null) return null
@@ -152,6 +159,8 @@ export function currentUser(ctx: Ctx, db: Db): UserRow | null {
   if (data === null || typeof data !== 'object') return null
   const user = db.users.find((row) => row.id === data.userId && row.loginId === data.loginId)
   if (user === undefined || !user.isActive) return null
+  // 통합인증(SSO) 계정은 비밀번호가 없으므로 견주지 않는다.
+  if (user.authProvider === 'LOCAL' && user.passwordSalt !== data.passwordSalt) return null
   return user
 }
 
@@ -165,10 +174,144 @@ export function requireUser(ctx: Ctx, db: Db, options: { allowMustChange?: boole
   return user
 }
 
-export function requireAdmin(ctx: Ctx, db: Db): UserRow {
+/**
+ * 관리자(전체관리자, 부서관리자) 한 명이 다룰 수 있는 범위.
+ * 사업과 딸린 자료를 찾는 함수는 모두 사업의 부서를 확인하고, 범위 밖이면 없는 것과 똑같은 오류를 낸다.
+ * 문장까지 같아야 다른 부서에 그런 사업이 있는지 알 수 없으므로, 찾기와 범위 검사를 한 곳에서 한다.
+ */
+export interface AdminScope {
+  me: UserRow
+  /** null이면 전체관리자(모든 부서) */
+  departmentId: Id | null
+  /** 범위 안의 사업 */
+  projects(): Project[]
+  project(projectId: Id): Project
+  projectVendor(projectVendorId: Id): { projectVendor: ProjectVendor; project: Project }
+  projectEvaluator(projectEvaluatorId: Id): { projectEvaluator: ProjectEvaluator; project: Project }
+  proposal(proposalId: Id): { proposal: Proposal; projectVendor: ProjectVendor; project: Project }
+  evaluation(evaluationId: Id): {
+    evaluation: Evaluation
+    projectEvaluator: ProjectEvaluator
+    projectVendor: ProjectVendor
+    project: Project
+  }
+  /** 범위 안의 변경 요청 */
+  changeRequests(): ChangeRequest[]
+  changeRequest(requestId: Id): { request: ChangeRequest; evaluation: Evaluation; project: Project }
+  resultVersion(resultVersionId: Id): { version: ResultVersion; project: Project }
+  resultItem(resultItemId: Id): { item: ResultItem; version: ResultVersion; project: Project }
+  /** 볼 수 있는 계정. 부서관리자는 공용 위원과 자기 부서 위원만 본다. */
+  users(): UserRow[]
+  /** 볼 수 있는 계정 하나. 범위 밖의 계정은 없는 것과 같다. */
+  user(userId: Id): UserRow
+  /** 고칠 수 있는 계정 하나. 부서관리자에게 공용 위원은 보이지만 고칠 수 없다(FORBIDDEN). */
+  manageableUser(userId: Id): UserRow
+}
+
+function createAdminScope(db: Db, me: UserRow): AdminScope {
+  const departmentId = me.role === 'ADMIN' ? null : me.departmentId
+  // 소속 부서가 없는 부서관리자(있을 수 없는 자료)는 아무 사업도 볼 수 없다.
+  const sees = (project: Project | undefined): project is Project =>
+    project !== undefined && (me.role === 'ADMIN' || (departmentId !== null && project.departmentId === departmentId))
+  const seesUser = (user: UserRow | undefined): user is UserRow =>
+    user !== undefined &&
+    (me.role === 'ADMIN' || (user.role === 'EVALUATOR' && (user.departmentId === null || user.departmentId === departmentId)))
+  const projectOf = (projectId: Id | undefined): Project | undefined => db.projects.find((row) => row.id === projectId)
+
+  const requestTarget = (request: ChangeRequest | undefined) => {
+    const evaluation = db.evaluations.find((row) => row.id === request?.evaluationId)
+    const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
+    return { evaluation, project: projectOf(projectEvaluator?.projectId) }
+  }
+
+  const user = (userId: Id): UserRow => {
+    const row = db.users.find((item) => item.id === userId)
+    if (!seesUser(row)) fail('NOT_FOUND', '계정을 찾을 수 없습니다.')
+    return row
+  }
+
+  return {
+    me,
+    departmentId,
+    projects: () => db.projects.filter(sees),
+    project(projectId) {
+      const project = projectOf(projectId)
+      if (!sees(project)) fail('NOT_FOUND', '사업을 찾을 수 없습니다.')
+      return project
+    },
+    projectVendor(projectVendorId) {
+      const projectVendor = db.projectVendors.find((row) => row.id === projectVendorId)
+      const project = projectOf(projectVendor?.projectId)
+      if (projectVendor === undefined || !sees(project)) fail('NOT_FOUND', '참가업체를 찾을 수 없습니다.')
+      return { projectVendor, project }
+    },
+    projectEvaluator(projectEvaluatorId) {
+      const projectEvaluator = db.projectEvaluators.find((row) => row.id === projectEvaluatorId)
+      const project = projectOf(projectEvaluator?.projectId)
+      if (projectEvaluator === undefined || !sees(project)) fail('NOT_FOUND', '배정된 평가위원을 찾을 수 없습니다.')
+      return { projectEvaluator, project }
+    },
+    proposal(proposalId) {
+      const proposal = db.proposals.find((row) => row.id === proposalId)
+      const projectVendor = db.projectVendors.find((row) => row.id === proposal?.projectVendorId)
+      const project = projectOf(projectVendor?.projectId)
+      if (proposal === undefined || projectVendor === undefined || !sees(project)) fail('NOT_FOUND', '제안서 파일을 찾을 수 없습니다.')
+      return { proposal, projectVendor, project }
+    },
+    evaluation(evaluationId) {
+      const evaluation = db.evaluations.find((row) => row.id === evaluationId)
+      const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
+      const projectVendor = db.projectVendors.find((row) => row.id === evaluation?.projectVendorId)
+      const project = projectOf(projectEvaluator?.projectId)
+      if (evaluation === undefined || projectEvaluator === undefined || projectVendor === undefined || !sees(project)) {
+        fail('NOT_FOUND', '평가표를 찾을 수 없습니다.')
+      }
+      return { evaluation, projectEvaluator, projectVendor, project }
+    },
+    changeRequests: () => db.changeRequests.filter((row) => sees(requestTarget(row).project)),
+    changeRequest(requestId) {
+      const request = db.changeRequests.find((row) => row.id === requestId)
+      const { evaluation, project } = requestTarget(request)
+      if (request === undefined || evaluation === undefined || !sees(project)) fail('NOT_FOUND', '변경 요청을 찾을 수 없습니다.')
+      return { request, evaluation, project }
+    },
+    resultVersion(resultVersionId) {
+      const version = db.resultVersions.find((row) => row.id === resultVersionId)
+      const project = projectOf(version?.projectId)
+      if (version === undefined || !sees(project)) fail('NOT_FOUND', '확정 버전을 찾을 수 없습니다.')
+      return { version, project }
+    },
+    resultItem(resultItemId) {
+      const item = db.resultItems.find((row) => row.id === resultItemId)
+      const version = db.resultVersions.find((row) => row.id === item?.resultVersionId)
+      const project = projectOf(version?.projectId)
+      if (item === undefined || version === undefined || !sees(project)) fail('NOT_FOUND', '확정 결과를 찾을 수 없습니다.')
+      return { item, version, project }
+    },
+    users: () => db.users.filter(seesUser),
+    user,
+    manageableUser(userId) {
+      const row = user(userId)
+      if (me.role !== 'ADMIN' && row.departmentId !== departmentId) {
+        fail('FORBIDDEN', '여러 부서가 함께 쓰는 공용 평가위원의 계정은 전체관리자만 고칠 수 있습니다.')
+      }
+      return row
+    },
+  }
+}
+
+/** 관리자용 기능의 첫머리에서 부른다. 부서관리자도 쓸 수 있으며, 돌려주는 범위로만 자료를 찾는다. */
+export function requireAdmin(ctx: Ctx, db: Db): AdminScope {
   const user = requireUser(ctx, db)
-  if (user.role !== 'ADMIN') fail('FORBIDDEN', '관리자만 쓸 수 있는 기능입니다.')
-  return user
+  if (!isAdminRole(user.role)) fail('FORBIDDEN', '관리자만 쓸 수 있는 기능입니다.')
+  return createAdminScope(db, user)
+}
+
+/** 전체관리자만 쓰는 기능의 첫머리에서 부른다. */
+export function requireSystemAdmin(ctx: Ctx, db: Db): AdminScope {
+  const scope = requireAdmin(ctx, db)
+  if (scope.me.role !== 'ADMIN') fail('FORBIDDEN', '전체관리자만 쓸 수 있는 기능입니다.')
+  return scope
 }
 
 export function requireEvaluator(ctx: Ctx, db: Db): UserRow {
@@ -182,13 +325,16 @@ export function toUser(row: UserRow): User {
   return user
 }
 
-export function toSessionUser(row: UserRow): SessionUser {
+export function toSessionUser(db: Db, row: UserRow): SessionUser {
+  const departmentId = row.role === 'DEPT_ADMIN' ? row.departmentId : null
   return {
     id: row.id,
     loginId: row.loginId,
     name: row.name,
     role: row.role,
     evaluatorType: row.evaluatorType,
+    departmentId,
+    departmentName: departmentId === null ? null : departmentNameOf(db, departmentId),
     mustChangePassword: row.mustChangePassword,
   }
 }
@@ -234,22 +380,8 @@ export function audit(ctx: Ctx, db: Db, actor: UserRow | null, action: AuditActi
 // 행 찾기
 // ---------------------------------------------------------------------------
 
-export function findProject(db: Db, projectId: Id): Project {
-  const project = db.projects.find((row) => row.id === projectId)
-  if (project === undefined) fail('NOT_FOUND', '사업을 찾을 수 없습니다.')
-  return project
-}
-
-export function findProjectVendor(db: Db, projectVendorId: Id): ProjectVendor {
-  const row = db.projectVendors.find((item) => item.id === projectVendorId)
-  if (row === undefined) fail('NOT_FOUND', '참가업체를 찾을 수 없습니다.')
-  return row
-}
-
-export function findProjectEvaluator(db: Db, projectEvaluatorId: Id): ProjectEvaluator {
-  const row = db.projectEvaluators.find((item) => item.id === projectEvaluatorId)
-  if (row === undefined) fail('NOT_FOUND', '배정된 평가위원을 찾을 수 없습니다.')
-  return row
+export function departmentNameOf(db: Db, departmentId: Id): string {
+  return db.departments.find((row) => row.id === departmentId)?.name ?? '(알 수 없음)'
 }
 
 export function userName(db: Db, userId: Id | null): string {
@@ -297,7 +429,7 @@ export function leavesOfType(db: Db, projectId: Id, evalType: Criterion['evalTyp
 export function settingsOf(project: Project): ProjectSettings {
   return {
     totalScore: project.totalScore,
-    scoringMethod: project.scoringMethod,
+    gradeInputMode: project.gradeInputMode,
     commentRequired: project.commentRequired,
     trimMode: project.trimMode,
     decimalPlaces: project.decimalPlaces,
@@ -342,6 +474,16 @@ export function filledCount(db: Db, evaluation: Evaluation | undefined, qualLeav
   return qualLeaves.filter((leaf) => ids.has(leaf.id)).length
 }
 
+/** 제출할 만큼 다 입력했는지: 모든 정성 항목과, 필수이면 종합의견 */
+export function isFilledIn(db: Db, project: Project, evaluation: Evaluation | undefined, qualLeaves: Criterion[]): boolean {
+  return (
+    evaluation !== undefined &&
+    qualLeaves.length > 0 &&
+    filledCount(db, evaluation, qualLeaves) === qualLeaves.length &&
+    !(project.commentRequired && isBlank(evaluation.overallComment))
+  )
+}
+
 /** 위원이 제외되지 않은 모든 업체의 평가를 최종제출했는지(재평가 중이면 false) */
 export function hasSubmittedAll(db: Db, projectEvaluator: ProjectEvaluator, vendors: ProjectVendor[]): boolean {
   return (
@@ -360,8 +502,7 @@ export function evaluatorStep(db: Db, project: Project, projectEvaluator: Projec
   if (evaluations.some((row) => row?.status === 'REOPENED')) return 'REEVALUATE'
   if (vendors.length > 0 && evaluations.every((row) => row?.status === 'SUBMITTED')) return 'DONE'
   const leaves = qualLeavesOf(db, project.id)
-  const complete =
-    vendors.length > 0 && evaluations.every((row) => row !== undefined && filledCount(db, row, leaves) === leaves.length)
+  const complete = vendors.length > 0 && evaluations.every((row) => isFilledIn(db, project, row, leaves))
   return complete ? 'REVIEW' : 'EVALUATE'
 }
 
@@ -375,6 +516,7 @@ export function projectSummary(db: Db, project: Project): ProjectSummary {
   const evaluationIds = projectEvaluationIds(db, project.id)
   return {
     project: clone(project),
+    departmentName: departmentNameOf(db, project.departmentId),
     vendorCount: vendors.length,
     evaluatorCount: evaluators.length,
     submittedCount: evaluators.filter((row) => hasSubmittedAll(db, row, vendors)).length,
@@ -445,21 +587,20 @@ export function changeRequestView(db: Db, request: ChangeRequest): ChangeRequest
   }
 }
 
-/** 제출된 평가표 한 장(관리자용) */
-export function evaluationSheet(db: Db, evaluation: Evaluation): EvaluationSheet {
-  const projectEvaluator = findProjectEvaluator(db, evaluation.projectEvaluatorId)
-  const projectVendor = findProjectVendor(db, evaluation.projectVendorId)
-  const project = findProject(db, projectEvaluator.projectId)
-  const user = db.users.find((row) => row.id === projectEvaluator.userId)
+/** 제출된 평가표 한 장(관리자용). 확정된 사업이면 이름과 소속은 확정 시점의 값이다. */
+export function evaluationSheet(db: Db, project: Project, evaluation: Evaluation): EvaluationSheet {
+  const parties = confirmedExtraOf(db, project) ?? projectParties(db, project)
+  const evaluator = parties.evaluators.find((row) => row.projectEvaluatorId === evaluation.projectEvaluatorId)
+  const vendor = parties.vendors.find((row) => row.projectVendorId === evaluation.projectVendorId)
   const criteria = projectCriteria(db, project.id).filter((row) => row.evalType === 'QUAL')
   const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
   const scores = scoresOf(db, evaluation.id).filter((row) => leafIds.has(row.criterionId))
   return {
     project: clone(project),
     evaluation: clone(evaluation),
-    evaluatorName: user?.name ?? '(알 수 없음)',
-    evaluatorAffiliation: user?.affiliation ?? null,
-    vendorName: vendorNameOf(db, projectVendor),
+    evaluatorName: evaluator?.name ?? '(알 수 없음)',
+    evaluatorAffiliation: evaluator?.affiliation ?? null,
+    vendorName: vendor?.vendorName ?? '(알 수 없음)',
     criteria: clone(criteria),
     gradeLevels: clone(projectGradeLevels(db, project.id)),
     scores: clone(scores),
@@ -468,13 +609,36 @@ export function evaluationSheet(db: Db, evaluation: Evaluation): EvaluationSheet
   }
 }
 
-/** 부동소수 오차 없이 점수를 더한다(소수 6자리에서 정리). */
-export function sumScores(values: number[]): number {
-  return roundScore(
-    values.reduce((sum, value) => sum + value, 0),
-    6,
-    'ROUND',
-  )
+/** 보고서에 싣는 부서, 위원, 업체의 지금 이름과 값. 확정할 때 이 값을 함께 저장한다. */
+export function projectParties(db: Db, project: Project): Pick<ResultExtra, 'departmentName' | 'evaluators' | 'vendors'> {
+  return {
+    departmentName: departmentNameOf(db, project.departmentId),
+    evaluators: projectEvaluatorsOf(db, project.id).map((row) => {
+      const user = db.users.find((item) => item.id === row.userId)
+      return {
+        projectEvaluatorId: row.id,
+        name: user?.name ?? '(알 수 없음)',
+        affiliation: user?.affiliation ?? null,
+        evaluatorType: user?.evaluatorType ?? null,
+        status: row.status,
+      }
+    }),
+    vendors: projectVendorsOf(db, project.id).map((row) => ({
+      projectVendorId: row.id,
+      vendorName: vendorNameOf(db, row),
+      orderNo: row.orderNo,
+      status: row.status,
+      bidPrice: row.bidPrice,
+      manualPriceBasis: row.manualPriceBasis,
+    })),
+  }
+}
+
+/** 확정된 사업이면 확정 시점에 보관한 이름과 머리 정보. 아니면 null */
+export function confirmedExtraOf(db: Db, project: Project): ResultExtra | null {
+  if (project.status !== 'CONFIRMED') return null
+  const version = confirmedVersionOf(db, project.id)?.version
+  return db.resultExtras.find((row) => row.resultVersionId === version?.id) ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -587,6 +751,14 @@ function check(key: string, ok: boolean, okMessage: string, failMessage: string,
   return ok ? { key, ok, message: okMessage } : { key, ok, message: failMessage, ...(target ? { target } : {}) }
 }
 
+/** 등급은 높은 것부터 적는다. 비율이 앞 등급보다 높은 등급이 있으면 그 문장, 없으면 null. 같은 비율은 된다. */
+export function ratioOrderProblem(levels: Pick<GradeLevel, 'label' | 'ratio'>[]): string | null {
+  const index = levels.findIndex((level, i) => i > 0 && level.ratio > levels[i - 1].ratio)
+  if (index < 0) return null
+  const [before, level] = [levels[index - 1], levels[index]]
+  return `'${level.label}' 등급의 비율(${level.ratio}%)이 앞 등급 '${before.label}'의 비율(${before.ratio}%)보다 높습니다.`
+}
+
 /** 개시 전 점검(docs/02-process.md 2.2 가, docs/05-price-formula.md 5.6) */
 export function openChecks(db: Db, project: Project): CheckItem[] {
   const items: CheckItem[] = []
@@ -614,17 +786,55 @@ export function openChecks(db: Db, project: Project): CheckItem[] {
       { tab: 'criteria' },
     ),
   )
-  if (project.scoringMethod === 'GRADE') {
-    const count = projectGradeLevels(db, project.id).length
+  const qualLeaves = leaves.filter((row) => row.evalType === 'QUAL')
+  const gradeLeaves = qualLeaves.filter((row) => row.scoringMethod === 'GRADE')
+  if (qualLeaves.length > 0) {
+    const undecided = qualLeaves.filter((row) => row.scoringMethod === null)
+    items.push(
+      check(
+        'scoring-methods',
+        undecided.length === 0,
+        '정성평가 문항마다 입력 방식이 정해져 있습니다.',
+        `입력 방식이 정해지지 않은 정성평가 문항이 있습니다: ${undecided.map((row) => row.name).join(', ')}. 평가기준에서 등급 선택과 점수 직접 입력 중 하나를 고르세요.`,
+        { tab: 'criteria', criterionId: undecided[0]?.id },
+      ),
+    )
+  }
+  // 등급을 고르는 문항이 없으면 평가등급은 필요 없다.
+  if (gradeLeaves.length > 0) {
+    const levels = projectGradeLevels(db, project.id)
+    const count = levels.length
+    const disorder = project.gradeInputMode === 'RATIO' ? ratioOrderProblem(levels) : null
     items.push(
       check(
         'grade-levels',
-        count >= 2,
+        count >= 2 && disorder === null,
         `평가등급이 ${count}개 등록되어 있습니다.`,
-        `등급 선택 방식인데 평가등급이 ${count}개뿐입니다. 평가기준에서 평가등급을 2개 이상 등록하세요.`,
+        count < 2
+          ? `등급을 고르는 문항이 있는데 평가등급이 ${count}개뿐입니다. 평가기준에서 평가등급을 2개 이상 등록하세요.`
+          : `${disorder ?? ''} 평가기준에서 등급의 비율이나 순서를 고치세요.`,
         { tab: 'criteria' },
       ),
     )
+    if (project.gradeInputMode === 'SCORE') {
+      const missing = gradeLeaves.filter(
+        (leaf) =>
+          levels.length === 0 ||
+          levels.some((level) => {
+            const score = gradeScoreOf(leaf, level, 'SCORE')
+            return score === null || score < 0 || score > (leaf.maxScore ?? 0)
+          }),
+      )
+      items.push(
+        check(
+          'grade-scores',
+          missing.length === 0,
+          '등급을 고르는 모든 문항에 등급별 점수가 정해져 있습니다.',
+          `등급별 점수가 정해지지 않은 문항이 있습니다: ${missing.map((row) => row.name).join(', ')}. 평가기준의 평가등급에서 점수를 입력하세요.`,
+          { tab: 'criteria', criterionId: missing[0]?.id },
+        ),
+      )
+    }
   }
   items.push(
     check(
@@ -843,6 +1053,16 @@ export function myAssignment(db: Db, user: UserRow, projectId: Id): { project: P
 }
 
 /**
+ * 배정 행들의 평가에 대한 변경 요청. 평가위원에게 내려보낼 때 쓴다.
+ * 요청에는 업체명과 평가항목명이 들어 있으므로 제외된 배정의 것은 뺀다.
+ */
+export function changeRequestsOf(db: Db, assignments: ProjectEvaluator[]): ChangeRequest[] {
+  const active = new Set(assignments.filter((row) => row.status === 'ACTIVE').map((row) => row.id))
+  const evaluationIds = new Set(db.evaluations.filter((row) => active.has(row.projectEvaluatorId)).map((row) => row.id))
+  return db.changeRequests.filter((row) => evaluationIds.has(row.evaluationId))
+}
+
+/**
  * 평가위원이 한 사업에서 보는 전부. 본인의 평가만 담는다.
  * 입찰가격, 정량·가격 항목, 가격 산식, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
  */
@@ -857,20 +1077,17 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
   const evaluations = db.evaluations
     .filter((row) => row.projectEvaluatorId === projectEvaluator.id && vendorIds.has(row.projectVendorId))
     .sort((a, b) => a.projectVendorId - b.projectVendorId)
-  const evaluationIds = new Set(
-    db.evaluations.filter((row) => row.projectEvaluatorId === projectEvaluator.id).map((row) => row.id),
-  )
   return {
     project: {
       id: project.id,
       code: project.code,
       name: project.name,
-      department: project.department,
+      departmentName: departmentNameOf(db, project.departmentId),
       description: project.description,
       evalAt: project.evalAt,
       evalPlace: project.evalPlace,
       status: project.status,
-      scoringMethod: project.scoringMethod,
+      gradeInputMode: project.gradeInputMode,
       commentRequired: project.commentRequired,
       decimalPlaces: project.decimalPlaces,
     },
@@ -903,8 +1120,7 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
       ...clone(row),
       scores: clone(scoresOf(db, row.id).filter((score) => leafIds.has(score.criterionId))),
     })),
-    changeRequests: db.changeRequests
-      .filter((row) => evaluationIds.has(row.evaluationId))
+    changeRequests: changeRequestsOf(db, [projectEvaluator])
       .sort((a, b) => b.id - a.id)
       .map((row) => changeRequestView(db, row)),
   }

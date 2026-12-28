@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, demo } from '../api'
 import { useAuth } from '../app/authContext'
-import { SYSTEM_FULL_NAME, SYSTEM_NAME } from '../app/systemName'
+import { SYSTEM_NAME } from '../app/systemName'
 import { useUiScope } from '../app/useUiScope'
 import { notifyDataChanged } from '../hooks/events'
 import { Badge } from '../ui/Badge'
@@ -17,6 +17,19 @@ import { TextInput } from '../ui/TextInput'
 import { useToast } from '../ui/Toast'
 
 type ScenarioKey = (typeof demo.scenarios)[number]['key']
+
+/**
+ * 시연 계정을 역할별로 묶는다. roleLabel은 "평가위원(내부)"처럼 괄호 안에 부서나 구분이 붙는다.
+ * 묶음 제목에 역할이 있으므로 버튼에는 괄호 안의 말만 적는다.
+ */
+function groupAccounts() {
+  const groups = new Map<string, { account: (typeof demo.accounts)[number]; detail: string | null }[]>()
+  for (const account of demo.accounts) {
+    const [, role, detail] = /^([^(]+)(?:\((.+)\))?$/.exec(account.roleLabel) ?? [null, account.roleLabel, undefined]
+    groups.set(role, [...(groups.get(role) ?? []), { account, detail: detail ?? null }])
+  }
+  return [...groups].map(([role, items]) => ({ role, items }))
+}
 
 const LOGIN_FAILED = '아이디 또는 비밀번호가 맞지 않습니다. 다시 확인해 주세요.'
 const UNKNOWN_ERROR = '로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.'
@@ -92,7 +105,6 @@ export default function LoginPage() {
     <div className="app-auth">
       <div className="app-auth__brand">
         <h1 className="app-auth__brand-name">{SYSTEM_NAME}</h1>
-        <p className="app-auth__brand-sub">{SYSTEM_FULL_NAME}</p>
       </div>
 
       <div className="app-auth__panel">
@@ -144,21 +156,26 @@ export default function LoginPage() {
             {demo.accounts.length === 0 ? (
               <p className="text-muted">시연용 계정이 없습니다.</p>
             ) : (
-              <div className="app-demo__accounts">
-                {demo.accounts.map((account) => (
-                  <Button
-                    key={account.loginId}
-                    className="app-demo__account"
-                    disabled={pending || resetting}
-                    onClick={() => void doLogin(account.loginId, account.password)}
-                  >
-                    <span>{account.name}</span>
-                    <span className="app-demo__account-role">
-                      {account.roleLabel} · {account.loginId}
-                    </span>
-                  </Button>
-                ))}
-              </div>
+              groupAccounts().map((group) => (
+                <div key={group.role} className="stack stack--sm">
+                  <h4 className="text-sm text-muted">{group.role}</h4>
+                  <div className="app-demo__accounts">
+                    {group.items.map(({ account, detail }) => (
+                      <Button
+                        key={account.loginId}
+                        className="app-demo__account"
+                        disabled={pending || resetting}
+                        onClick={() => void doLogin(account.loginId, account.password)}
+                      >
+                        <span>{account.name}</span>
+                        <span className="app-demo__account-role">
+                          {detail === null ? account.loginId : `${detail} · ${account.loginId}`}
+                        </span>
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ))
             )}
           </div>
 

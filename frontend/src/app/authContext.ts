@@ -10,6 +10,11 @@ export interface AuthContextValue {
   user: SessionUser | null
   /** 처음에 로그인 상태를 확인하는 동안 true */
   loading: boolean
+  /**
+   * 이 탭에서 [로그아웃]을 누른 뒤면 true. 다음 사람이 로그인했을 때 앞사람이 보던 주소로 가지 않게 한다.
+   * 로그인이 풀린 경우(만료 등)에는 false로 두어, 다시 로그인하면 보던 주소로 돌아온다.
+   */
+  signedOut?: boolean
   /** 실패하면 ApiError를 던진다 */
   login: (loginId: string, password: string) => Promise<SessionUser>
   logout: () => Promise<void>

@@ -3,15 +3,26 @@
  * 지금 단계에 맞지 않는 주소로 들어오면 맞는 단계로 보낸다(앞 단계를 마쳐야 다음 단계로 넘어간다).
  * 아래 고정 막대는 각 화면이 본문 끝에 둔다.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
 import { Link, Navigate, Outlet, useLocation, useParams } from 'react-router'
 import { api } from '../../api'
 import type { MyProjectView } from '../../api'
-import { paths } from '../../app'
+import { paths, useAuth } from '../../app'
 import type { EvalProjectContext } from '../../features/eval/evalContext'
-import { finishedSteps, isRouteAllowed, parseEvalRoute, resumePath, stepperKeyOf, stepperLink } from '../../features/eval/model'
+import {
+  finishedSteps,
+  isRouteAllowed,
+  parseEvalRoute,
+  resumePath,
+  stepperKeyOf,
+  stepperLink,
+  vendorProgressList,
+} from '../../features/eval/model'
 import type { StepperKey } from '../../features/eval/model'
 import '../../features/eval/eval.css'
+import { openSaveLine } from '../../features/eval/saveLine'
+import type { Id } from '../../domain/types'
 import { useApiQuery } from '../../hooks'
 import { ButtonLink, Notice, Spinner, Stepper, formatDateTimeLong } from '../../ui'
 
@@ -27,12 +38,26 @@ const STEPS: { key: StepperKey; label: string }[] = [
 const LIST_LINK_STATE = { showList: true }
 
 export default function EvalProjectLayout() {
-  const params = useParams()
+  const { id } = useParams()
+  const { user } = useAuth()
+  // 사람이나 사업이 바뀌면 읽은 자료와 저장 줄을 모두 새로 만든다.
+  return <ProjectFrame key={`${user?.id}:${id}`} userId={user?.id ?? null} projectId={Number(id)} />
+}
+
+function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id }) {
   const location = useLocation()
-  const projectId = Number(params.id)
   const validId = Number.isInteger(projectId) && projectId > 0
 
-  const query = useApiQuery(() => api.getMyProject(projectId), [projectId], { enabled: validId })
+  // 읽는 사이에 저장이 끝났으면 읽은 것이 저장 전의 값일 수 있으므로 다시 읽는다.
+  const saveCount = useRef(0)
+  const loadLatest = useCallback(async (): Promise<MyProjectView> => {
+    for (;;) {
+      const before = saveCount.current
+      const data = await api.getMyProject(projectId)
+      if (before === saveCount.current) return data
+    }
+  }, [projectId])
+  const query = useApiQuery(loadLatest, [projectId], { enabled: validId })
 
   // 저장 API가 돌려준 자료를 바로 쓴다. 서버에서 새로 불러오면(query.data가 바뀌면) 그쪽을 쓴다.
   const [local, setLocal] = useState<MyProjectView | null>(null)
@@ -43,15 +68,37 @@ export default function EvalProjectLayout() {
   }
   const setView = useCallback(
     (next: MyProjectView) => {
-      if (next.project.id === projectId) setLocal(next)
+      if (next.project.id !== projectId) return
+      saveCount.current += 1
+      setLocal(next)
     },
     [projectId],
   )
   const view = local !== null && local.project.id === projectId ? local : query.data
 
+  const [saveLine] = useState(() => openSaveLine(userId, projectId))
+  useEffect(() => saveLine.attach(setView), [saveLine, setView])
+  // 다른 탭에서 제출했거나 평가가 끝난 업체에 남은 저장은 보낼 수 없으므로 버린다.
+  useEffect(() => {
+    if (view === undefined) return
+    const open = new Set(vendorProgressList(view).flatMap((row) => (row.editable ? [String(row.projectVendorId)] : [])))
+    saveLine.setOpen((scope) => open.has(scope))
+  }, [saveLine, view])
+
+  const leaveGuard = useRef<(() => boolean) | null>(null)
+  const setLeaveGuard = useCallback((guard: (() => boolean) | null) => {
+    leaveGuard.current = guard
+  }, [])
+  /** 새 탭으로 여는 누르기(Ctrl 등)는 이 화면을 떠나지 않으므로 그대로 둔다. */
+  function guardLinks(event: MouseEvent<HTMLElement>) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    if (!(event.target instanceof Element) || event.target.closest('a[href]') === null) return
+    if (leaveGuard.current?.() === true) event.preventDefault()
+  }
+
   const context = useMemo<EvalProjectContext | null>(
-    () => (view === undefined ? null : { projectId, view, setView, reload: query.reload }),
-    [projectId, view, setView, query.reload],
+    () => (view === undefined ? null : { projectId, view, setView, reload: query.reload, saveLine, setLeaveGuard }),
+    [projectId, view, setView, query.reload, saveLine, setLeaveGuard],
   )
 
   const listLink = (
@@ -105,7 +152,7 @@ export default function EvalProjectLayout() {
 
   return (
     <>
-      <header className="eval-project-header">
+      <header className="eval-project-header" onClickCapture={guardLinks}>
         {listLink}
         <h1 className="eval-project-header__title">{view.project.name}</h1>
         {(view.project.evalAt !== null || view.project.evalPlace !== null) && (

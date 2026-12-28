@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionUser } from '../api/contract'
@@ -25,9 +25,21 @@ const ADMIN: SessionUser = {
   name: '관리자1',
   role: 'ADMIN',
   evaluatorType: null,
+  departmentId: null,
+  departmentName: null,
   mustChangePassword: false,
 }
 const EVALUATOR: SessionUser = { ...ADMIN, id: 11, loginId: 'eval1', name: '위원1', role: 'EVALUATOR', evaluatorType: 'INTERNAL' }
+
+const DEPT_ADMIN: SessionUser = {
+  ...ADMIN,
+  id: 21,
+  loginId: 'dept1',
+  name: '부서관리자1',
+  role: 'DEPT_ADMIN',
+  departmentId: 2,
+  departmentName: '정보전산원',
+}
 
 function renderApp(path: string) {
   return render(
@@ -72,12 +84,52 @@ describe('앱 틀', () => {
       '서약서 양식',
       '가격 산식 보관함',
       '변경요청 승인',
+      '부서',
       '관리자 계정',
       '접속·변경 기록',
     ])
     expect(within(nav).getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText('관리자1 님')).toBeInTheDocument()
+    expect(screen.getByText('전체관리자')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  })
+
+  it('부서관리자에게는 시스템 관리 메뉴가 없고, 위쪽 막대에 역할과 부서명을 보여준다', async () => {
+    state.user = DEPT_ADMIN
+    renderApp('/admin')
+    const nav = await screen.findByRole('navigation', { name: '관리자 메뉴' })
+    const labels = within(nav)
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+    expect(labels).toEqual([
+      '대시보드',
+      '평가사업',
+      '평가위원 관리',
+      '업체 관리',
+      '서약서 양식',
+      '가격 산식 보관함',
+      '변경요청 승인',
+    ])
+    expect(within(nav).queryByText('시스템 관리')).not.toBeInTheDocument()
+    expect(screen.getByText('부서관리자1 님')).toBeInTheDocument()
+    expect(screen.getByText('부서관리자 · 정보전산원')).toBeInTheDocument()
+  })
+
+  it.each(['/admin/departments', '/admin/accounts', '/admin/audit-logs'])(
+    '부서관리자가 %s 로 들어오면 관리자 첫 화면으로 보낸다',
+    async (path) => {
+      state.user = DEPT_ADMIN
+      renderApp(path)
+      await screen.findByRole('navigation', { name: '관리자 메뉴' })
+      await waitFor(() => expect(screen.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page'))
+      expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('대시보드')
+    },
+  )
+
+  it('전체관리자는 부서 화면에 들어간다', async () => {
+    state.user = ADMIN
+    renderApp('/admin/departments')
+    expect(await screen.findByRole('heading', { name: '부서', level: 1 })).toBeInTheDocument()
   })
 
   it('평가위원에게는 메뉴 없이 이름, 비밀번호 변경, 로그아웃만 보여주고 큰 글씨 토큰을 쓴다', async () => {

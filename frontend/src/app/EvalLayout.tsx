@@ -35,10 +35,10 @@ export function EvalLayout() {
           <span className="app-topbar__spacer" />
           <div className="app-topbar__user">
             <span className="app-topbar__user-name">{user?.name} 님</span>
-            <ButtonLink to={paths.password} variant="ghost" size="sm">
+            <ButtonLink to={paths.password} variant="ghost">
               비밀번호 변경
             </ButtonLink>
-            <Button size="sm" loading={loggingOut} onClick={() => void handleLogout()}>
+            <Button loading={loggingOut} onClick={() => void handleLogout()}>
               로그아웃
             </Button>
           </div>

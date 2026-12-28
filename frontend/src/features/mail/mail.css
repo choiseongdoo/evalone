@@ -1,0 +1,87 @@
+/* 평가위원 안내 메일(A-06) 전용 스타일. 클래스 이름은 mail- 로 시작하고 색과 간격은 tokens.css의 변수만 쓴다. */
+.mail-section {
+  /* 진행현황에서 넘어올 때 고정된 위쪽 막대에 가리지 않게 한다 */
+  scroll-margin-top: calc(var(--topbar-height) + var(--space-3));
+}
+.mail-composer {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+.mail-composer:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.mail-recipients {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+.mail-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+@media (min-width: 1024px) {
+  .mail-edit {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.mail-content {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.mail-content__head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+}
+.mail-content__head dt {
+  color: var(--color-text-muted);
+}
+.mail-content__head dd {
+  margin: 0;
+}
+.mail-content__body {
+  padding: var(--space-3);
+  white-space: pre-wrap;
+}
+.mail-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mail-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.mail-links__name,
+.mail-wrap {
+  overflow-wrap: anywhere;
+}
+/* 주소는 한 줄로 두고, 아주 긴 주소만 줄을 바꾼다. */
+.mail-address {
+  min-width: 11rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+.mail-problems {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.mail-error {
+  display: block;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

@@ -21,7 +21,8 @@ vi.mock('../../api', async () => {
   return { ...contract, api: mockApi, demo: { accounts: [], scenarios: [], reset: vi.fn() } }
 })
 
-const ADMIN: SessionUser = { id: 1, loginId: 'admin1', name: '관리자1', role: 'ADMIN', evaluatorType: null, mustChangePassword: false }
+const ADMIN: SessionUser = { id: 1, loginId: 'admin1', name: '관리자1', role: 'ADMIN', evaluatorType: null, departmentId: null, departmentName: null, mustChangePassword: false }
+const DEPT_ADMIN: SessionUser = { ...ADMIN, id: 3, loginId: 'dept1', name: '부서관리자1', role: 'DEPT_ADMIN', departmentId: 1, departmentName: '정보전산원' }
 
 function request(patch: Partial<ChangeRequestView> = {}, requestPatch: Partial<ChangeRequestView['request']> = {}): ChangeRequestView {
   return {
@@ -50,9 +51,9 @@ function request(patch: Partial<ChangeRequestView> = {}, requestPatch: Partial<C
   }
 }
 
-function renderTable(items: ChangeRequestView[], showProject = false) {
+function renderTable(items: ChangeRequestView[], showProject = false, user: SessionUser = ADMIN) {
   const auth: AuthContextValue = {
-    user: ADMIN,
+    user,
     loading: false,
     login: vi.fn(),
     logout: vi.fn(),
@@ -101,12 +102,24 @@ describe('ChangeRequestTable', () => {
     await waitFor(() => expect(mockApi.rejectChangeRequest).toHaveBeenCalledWith(7, '근거 부족'))
   })
 
-  it('본인이 등록한 요청은 승인·반려를 누를 수 없고 이유를 보여준다', () => {
+  it('본인이 등록한 요청에는 승인·반려 버튼 대신 이유를 보여준다', () => {
     renderTable([request({ requestedByName: '관리자1' }, { requestedBy: ADMIN.id })])
-    expect(screen.getByRole('button', { name: '승인' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '반려' })).toBeDisabled()
-    expect(screen.getByText(/다른 관리자가 승인하거나 반려해야 합니다/)).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByText('본인이 등록한 요청은 다른 관리자가 처리합니다.')).toBeInTheDocument()
+    expect(screen.queryByText(/전체관리자가 처리합니다/)).not.toBeInTheDocument()
     expect(screen.getByText('관리자가 대신 등록')).toBeInTheDocument()
+  })
+
+  it('부서관리자가 등록한 요청은 전체관리자가 처리할 수 있다고 알려준다', () => {
+    renderTable([request({ requestedByName: '부서관리자1' }, { requestedBy: DEPT_ADMIN.id })], false, DEPT_ADMIN)
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByText(/우리 부서에 다른 관리자가 없으면 전체관리자가 처리합니다/)).toBeInTheDocument()
+  })
+
+  it('부서관리자도 남이 등록한 요청은 승인·반려할 수 있다', () => {
+    renderTable([request()], false, DEPT_ADMIN)
+    expect(screen.getByRole('button', { name: '승인' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '반려' })).toBeEnabled()
   })
 
   it('확정된 사업의 요청은 승인만 막고 반려는 할 수 있다', () => {

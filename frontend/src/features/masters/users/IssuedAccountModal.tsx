@@ -10,7 +10,7 @@ import '../masters.css'
 export interface IssuedAccountModalProps {
   /** null이면 창을 닫는다 */
   issued: IssuedAccount | null
-  /** created: 새 계정, reset: 비밀번호 초기화 */
+  /** created: 새 계정, reset: 비밀번호 초기화(관리 부서를 바꾸어 초기화된 것 포함) */
   reason: 'created' | 'reset'
   onClose: () => void
 }

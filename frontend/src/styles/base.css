@@ -10,6 +10,15 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/*
+ * 평가위원 화면은 위쪽 막대와 아래 고정 막대가 본문을 덮는다. Tab으로 옮긴 입력란이 막대 뒤에 숨지 않도록
+ * 그만큼 안쪽까지 끌어 올리고 내린다. 아래쪽은 막대의 글이 두세 줄로 접혔을 때의 높이다.
+ */
+html[data-scope='eval'] {
+  scroll-padding-top: calc(var(--topbar-height) + var(--space-4));
+  scroll-padding-bottom: calc(var(--control-height-lg) * 2 + var(--space-6));
+}
+
 body {
   margin: 0;
   min-width: 320px;
@@ -110,7 +119,7 @@ hr {
   color: var(--color-success);
 }
 .text-sm {
-  font-size: 0.875rem;
+  font-size: var(--font-size-sm);
 }
 .text-lg {
   font-size: 1.15rem;

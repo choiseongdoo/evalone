@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api } from '../../api'
 import type { ProjectSummary } from '../../api'
-import { paths } from '../../app'
+import { paths, useAuth } from '../../app'
 import { LABELS } from '../../domain/types'
 import type { ProjectStatus } from '../../domain/types'
 import { useApiQuery } from '../../hooks'
@@ -26,6 +26,7 @@ import type { SelectOption, TableColumn } from '../../ui'
 import '../../features/setup/setup.css'
 
 type StatusFilter = 'ALL' | ProjectStatus
+const ALL_DEPARTMENTS = 'ALL'
 
 const STATUS_OPTIONS: SelectOption<StatusFilter>[] = [
   { value: 'ALL', label: '전체' },
@@ -36,11 +37,13 @@ const STATUS_OPTIONS: SelectOption<StatusFilter>[] = [
 
 function matchesKeyword(summary: ProjectSummary, keyword: string): boolean {
   if (keyword === '') return true
-  const { code, name, department } = summary.project
-  return [code, name, department ?? ''].some((text) => text.toLowerCase().includes(keyword))
+  const { code, name } = summary.project
+  return [code, name, summary.departmentName].some((text) => text.toLowerCase().includes(keyword))
 }
 
 export default function ProjectListPage() {
+  const { user } = useAuth()
+  const isSystemAdmin = user?.role === 'ADMIN'
   const query = useApiQuery(() => api.listProjects(), [])
   const newButton = (
     <ButtonLink to={paths.admin.projectNew} variant="primary">
@@ -51,7 +54,11 @@ export default function ProjectListPage() {
     <div className="stack">
       <PageHeader
         title="평가사업"
-        description="사업을 검색하고 상태별로 봅니다. 사업을 누르면 사업 상세로 들어갑니다."
+        description={
+          isSystemAdmin
+            ? '사업을 검색하고 상태별로 봅니다. 사업을 누르면 사업 상세로 들어갑니다.'
+            : `소속 부서(${user?.departmentName ?? '-'})의 사업만 나옵니다. 사업을 누르면 사업 상세로 들어갑니다.`
+        }
         actions={newButton}
       />
       <QueryView query={query} loadingLabel="사업 목록을 불러오는 중입니다">
@@ -65,7 +72,7 @@ export default function ProjectListPage() {
               />
             </Card>
           ) : (
-            <ProjectList projects={projects} />
+            <ProjectList projects={projects} showDepartmentFilter={isSystemAdmin} />
           )
         }
       </QueryView>
@@ -73,20 +80,33 @@ export default function ProjectListPage() {
   )
 }
 
-function ProjectList({ projects }: { projects: ProjectSummary[] }) {
+function ProjectList({ projects, showDepartmentFilter }: { projects: ProjectSummary[]; showDepartmentFilter: boolean }) {
   const navigate = useNavigate()
   const [keywordInput, setKeywordInput] = useState('')
   const [status, setStatus] = useState<StatusFilter>('ALL')
+  const [department, setDepartment] = useState<string>(ALL_DEPARTMENTS)
+
+  // 사업이 있는 부서만 고를 수 있게 한다.
+  const departmentOptions = useMemo(() => {
+    const names = new Map(projects.map((row) => [String(row.project.departmentId), row.departmentName]))
+    return [
+      { value: ALL_DEPARTMENTS, label: '전체' },
+      ...[...names].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'ko')),
+    ]
+  }, [projects])
 
   const keyword = keywordInput.trim().toLowerCase()
   const filtered = useMemo(
     () =>
       projects.filter(
-        (summary) => (status === 'ALL' || summary.project.status === status) && matchesKeyword(summary, keyword),
+        (summary) =>
+          (status === 'ALL' || summary.project.status === status) &&
+          (department === ALL_DEPARTMENTS || String(summary.project.departmentId) === department) &&
+          matchesKeyword(summary, keyword),
       ),
-    [projects, status, keyword],
+    [projects, status, department, keyword],
   )
-  const filtering = keyword !== '' || status !== 'ALL'
+  const filtering = keyword !== '' || status !== 'ALL' || department !== ALL_DEPARTMENTS
 
   const columns: TableColumn<ProjectSummary>[] = [
     { key: 'code', header: '사업번호', nowrap: true, render: (row) => row.project.code },
@@ -106,7 +126,7 @@ function ProjectList({ projects }: { projects: ProjectSummary[] }) {
       nowrap: true,
       render: (row) => <StatusBadge kind="projectStatus" value={row.project.status} />,
     },
-    { key: 'department', header: '발주부서', render: (row) => row.project.department ?? '-' },
+    { key: 'department', header: '발주부서', render: (row) => row.departmentName },
     { key: 'evalAt', header: '평가 일시', nowrap: true, render: (row) => formatDateTime(row.project.evalAt, '미정') },
     { key: 'vendors', header: '참가업체', align: 'right', nowrap: true, render: (row) => `${row.vendorCount}곳` },
     {
@@ -144,6 +164,11 @@ function ProjectList({ projects }: { projects: ProjectSummary[] }) {
           <Field className="setup-filters__status" label="상태">
             <Select value={status} onChange={setStatus} options={STATUS_OPTIONS} />
           </Field>
+          {showDepartmentFilter && (
+            <Field className="setup-filters__department" label="발주부서">
+              <Select value={department} onChange={setDepartment} options={departmentOptions} />
+            </Field>
+          )}
           <div className="setup-filters__count" aria-live="polite">
             {filtering ? `${projects.length}건 중 ${filtered.length}건` : `전체 ${projects.length}건`}
           </div>
@@ -157,12 +182,13 @@ function ProjectList({ projects }: { projects: ProjectSummary[] }) {
           empty={
             <EmptyState
               title="조건에 맞는 사업이 없습니다."
-              description="검색어나 상태를 바꿔 보세요."
+              description="검색어나 조건을 바꿔 보세요."
               action={
                 <Button
                   onClick={() => {
                     setKeywordInput('')
                     setStatus('ALL')
+                    setDepartment(ALL_DEPARTMENTS)
                   }}
                 >
                   조건 지우기

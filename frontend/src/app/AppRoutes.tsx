@@ -1,6 +1,6 @@
 /**
  * 전체 경로(docs/01-menu.md). 화면 파일은 React.lazy로 나눠 불러온다.
- * 사용 예: <BrowserRouter><App /></BrowserRouter> (App이 AppRoutes를 그린다)
+ * App이 AppRoutes를 그리고, 라우터는 router.tsx에 있다.
  */
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
@@ -33,6 +33,7 @@ const VendorsPage = lazy(() => import('../pages/admin/VendorsPage'))
 const PledgeTemplatesPage = lazy(() => import('../pages/admin/PledgeTemplatesPage'))
 const PriceFormulasPage = lazy(() => import('../pages/admin/PriceFormulasPage'))
 const ChangeRequestsPage = lazy(() => import('../pages/admin/ChangeRequestsPage'))
+const DepartmentsPage = lazy(() => import('../pages/admin/DepartmentsPage'))
 const AccountsPage = lazy(() => import('../pages/admin/AccountsPage'))
 const AuditLogsPage = lazy(() => import('../pages/admin/AuditLogsPage'))
 
@@ -60,8 +61,8 @@ export function AppRoutes() {
           <Route path="/password" element={<PasswordPage />} />
         </Route>
 
-        {/* 관리자 화면 */}
-        <Route path="/admin" element={<RequireRole role="ADMIN" />}>
+        {/* 관리자 화면. 전체관리자와 부서관리자가 함께 쓴다. */}
+        <Route path="/admin" element={<RequireRole roles={['ADMIN', 'DEPT_ADMIN']} />}>
           <Route element={<AdminLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="projects" element={<ProjectListPage />} />
@@ -83,14 +84,18 @@ export function AppRoutes() {
             <Route path="pledge-templates" element={<PledgeTemplatesPage />} />
             <Route path="price-formulas" element={<PriceFormulasPage />} />
             <Route path="change-requests" element={<ChangeRequestsPage />} />
-            <Route path="accounts" element={<AccountsPage />} />
-            <Route path="audit-logs" element={<AuditLogsPage />} />
+            {/* 시스템 관리는 전체관리자만. 부서관리자가 주소로 들어오면 /admin 으로 보낸다. */}
+            <Route element={<RequireRole roles={['ADMIN']} />}>
+              <Route path="departments" element={<DepartmentsPage />} />
+              <Route path="accounts" element={<AccountsPage />} />
+              <Route path="audit-logs" element={<AuditLogsPage />} />
+            </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
 
         {/* 평가위원 화면 */}
-        <Route path="/eval" element={<RequireRole role="EVALUATOR" />}>
+        <Route path="/eval" element={<RequireRole roles={['EVALUATOR']} />}>
           <Route element={<EvalLayout />}>
             <Route index element={<MyProjectsPage />} />
             {/* 단계 표시줄은 EvalProjectLayout이 그린다. 단계 없이 들어오면(index) 그 틀이 알맞은 단계로 보낸다. */}

@@ -34,8 +34,8 @@ describe('평가 개시부터 결과 확정까지', () => {
       expect(cards).toHaveLength(1)
       expect(cards[0]).toMatchObject({ projectId: PROJECT, step: 'PLEDGE', vendorCount: 3, completedVendorCount: 0, submittedAt: null })
 
-      await evaluator.signPledge(PROJECT, 'SECURITY', { signerName: name })
-      let view = await evaluator.signPledge(PROJECT, 'CONFLICT', { signerName: name, hasConflict: false })
+      await evaluator.signPledge(PROJECT, 'SECURITY', { templateId: 1, signerName: name })
+      let view = await evaluator.signPledge(PROJECT, 'CONFLICT', { templateId: 2, signerName: name, hasConflict: false })
       expect(view.step).toBe('EVALUATE')
       expect(view.evaluations).toEqual([])
 
@@ -50,8 +50,8 @@ describe('평가 개시부터 결과 확정까지', () => {
           view = await evaluator.saveScore(PROJECT, vendor.projectVendorId, leaf.id, { gradeLevelId: grades[Number(pattern[itemIndex]) - 1].id })
         }
         if (vendorIndex === 2) {
-          // 항목은 다 채웠지만 종합의견(필수)이 빠져 있으면 제출되지 않는다.
-          expect(view.step).toBe('REVIEW')
+          // 항목은 다 채웠지만 종합의견(필수)이 빠져 있으면 평가 단계에 머물고 제출되지 않는다.
+          expect(view.step).toBe('EVALUATE')
           const failed = await expectApiError(evaluator.submit(PROJECT), 'CHECK_FAILED')
           expect(failed.details.map((item) => item.key)).toEqual([`comment-${vendor.projectVendorId}`])
         }
@@ -169,7 +169,7 @@ describe('사업 등록과 참가자 관리', () => {
     const project = await admin.createProject({
       code: '2027-010',
       name: '도서관 좌석 예약 시스템 구축',
-      department: '도서관',
+      departmentId: 1,
       description: null,
       budgetAmount: 120_000_000,
       estimatedPrice: 110_000_000,
@@ -184,20 +184,28 @@ describe('사업 등록과 참가자 관리', () => {
         name: '기술',
         description: null,
         maxScore: null,
+        scoringMethod: null,
         children: [
-          { evalType: 'QUAL', name: '구성', description: '구성이 적정한가', maxScore: 40 },
-          { evalType: 'QUAL', name: '관리', description: null, maxScore: 40 },
+          { evalType: 'QUAL', name: '구성', description: '구성이 적정한가', maxScore: 40, scoringMethod: 'GRADE' },
+          { evalType: 'QUAL', name: '관리', description: null, maxScore: 40, scoringMethod: 'GRADE' },
         ],
       },
-      { evalType: 'PRICE', name: '가격', description: null, maxScore: 20 },
+      { evalType: 'PRICE', name: '가격', description: null, maxScore: 20, scoringMethod: null },
     ])
     expect(criteria.totals).toEqual({ qual: 80, quant: 0, price: 20, all: 100 })
-    await admin.saveGradeLevels(project.id, [
-      { label: '상', ratio: 100 },
-      { label: '중', ratio: 80 },
-      { label: '하', ratio: 60 },
-    ])
-    await expectApiError(admin.saveGradeLevels(project.id, [{ label: '상', ratio: 100 }, { label: '상', ratio: 80 }]), 'VALIDATION')
+    await admin.saveGradeLevels(project.id, {
+      mode: 'RATIO',
+      levels: [
+        { label: '상', ratio: 100 },
+        { label: '중', ratio: 80 },
+        { label: '하', ratio: 60 },
+      ],
+      scores: [],
+    })
+    await expectApiError(
+      admin.saveGradeLevels(project.id, { mode: 'RATIO', levels: [{ label: '상', ratio: 100 }, { label: '상', ratio: 80 }], scores: [] }),
+      'VALIDATION',
+    )
     const { priceFormula: _formula, ...settings } = (await admin.getProject(project.id)).project
     await expectApiError(admin.saveSettings(project.id, { ...settings, decimalPlaces: 5 }), 'VALIDATION')
     await admin.saveSettings(project.id, { ...settings, trimMode: 'NONE', decimalPlaces: 1, negotiationThresholdRate: null })
@@ -248,8 +256,8 @@ describe('사업 등록과 참가자 관리', () => {
     expect((await admin.openProject(project.id)).status).toBe('OPEN')
     const evaluator = await browser.as('eval1')
     expect((await evaluator.listMyProjects()).map((card) => card.projectId)).toEqual([project.id])
-    await evaluator.signPledge(project.id, 'SECURITY', { signerName: '평가위원1' })
-    const view = await evaluator.signPledge(project.id, 'CONFLICT', { signerName: '평가위원1', hasConflict: false })
+    await evaluator.signPledge(project.id, 'SECURITY', { templateId: 1, signerName: '평가위원1' })
+    const view = await evaluator.signPledge(project.id, 'CONFLICT', { templateId: 2, signerName: '평가위원1', hasConflict: false })
     const leaves = leafCriteria(view.criteria)
     const pv = view.vendors[0].projectVendorId
     await evaluator.saveScore(project.id, pv, leaves[0].id, { gradeLevelId: view.gradeLevels[0].id })

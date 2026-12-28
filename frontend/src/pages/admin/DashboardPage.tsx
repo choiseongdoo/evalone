@@ -1,7 +1,11 @@
-/** A-01 대시보드: 진행 중인 사업(제출 현황), 미제출 위원, 승인 대기 건, 최근 활동을 한눈에 본다. */
+/**
+ * A-01 대시보드: 진행 중인 사업(제출 현황), 미제출 위원, 승인 대기 건, 최근 활동을 한눈에 본다.
+ * 부서관리자에게는 API가 자기 부서 사업의 것만 준다.
+ */
 import { Link } from 'react-router'
 import { api } from '../../api'
-import { paths } from '../../app'
+import type { ProjectSummary } from '../../api'
+import { paths, useAuth } from '../../app'
 import { auditActionLabel } from '../../features/results/auditLabels'
 import { OpenProjectCard } from '../../features/results/OpenProjectCard'
 import '../../features/results/results.css'
@@ -24,11 +28,20 @@ const PENDING_PREVIEW = 5
 const RECENT_LOGS = 10
 
 export default function DashboardPage() {
+  const { user } = useAuth()
+  const deptAdmin = user?.role === 'DEPT_ADMIN'
   const dashboard = useApiQuery(() => api.getDashboard(), [])
 
   return (
     <div className="stack stack--lg">
-      <PageHeader title="대시보드" description="진행 중인 사업, 아직 제출하지 않은 위원, 승인 대기 건을 한눈에 봅니다." />
+      <PageHeader
+        title="대시보드"
+        description={
+          deptAdmin
+            ? `${user.departmentName ?? '우리 부서'} 사업의 진행 상황, 아직 제출하지 않은 위원, 승인 대기 건을 한눈에 봅니다.`
+            : '진행 중인 사업, 아직 제출하지 않은 위원, 승인 대기 건을 한눈에 봅니다.'
+        }
+      />
       <QueryView query={dashboard} loadingLabel="대시보드를 불러오는 중입니다">
         {({ projects, pendingRequests, recentLogs }) => {
           const openProjects = projects.filter((item) => item.project.status === 'OPEN')
@@ -95,6 +108,9 @@ export default function DashboardPage() {
                         render: (item) => <Link to={paths.admin.project(item.project.id)}>{item.project.name}</Link>,
                       },
                       { key: 'code', header: '사업번호', nowrap: true, render: (item) => item.project.code },
+                      ...(deptAdmin
+                        ? []
+                        : [{ key: 'department', header: '발주부서', render: (item: ProjectSummary) => item.departmentName }]),
                       {
                         key: 'status',
                         header: '상태',
@@ -163,9 +179,12 @@ export default function DashboardPage() {
                 <Card
                   title="최근 활동"
                   actions={
-                    <ButtonLink to={paths.admin.auditLogs} size="sm">
-                      전체 기록
-                    </ButtonLink>
+                    // 접속·변경 기록(A-17)은 전체관리자만 볼 수 있다.
+                    deptAdmin ? undefined : (
+                      <ButtonLink to={paths.admin.auditLogs} size="sm">
+                        전체 기록
+                      </ButtonLink>
+                    )
                   }
                 >
                   {recentLogs.length === 0 ? (

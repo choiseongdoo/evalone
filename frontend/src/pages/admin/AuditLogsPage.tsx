@@ -110,6 +110,8 @@ export default function AuditLogsPage() {
       const at = new Date()
       const page = buildAuditLogPage(logs, { projectNames, filterLines: filterLines(), printedAt: at, printedBy: user?.name ?? null })
       const blob = await buildXlsxBlob([page], user?.name ?? null)
+      // 개인정보가 든 기록이므로 누가 내려받았는지 남긴 뒤에 파일을 준다. 기록하지 못하면 내려받지 않는다.
+      await api.logAuditExport()
       const stamp = formatDateTime(at).replace(/[-: ]/g, '').slice(0, 12)
       downloadBlob(blob, `${safeFileName(`접속변경기록_${stamp}`)}.xlsx`)
       toast.success(`기록 ${logs.length}건을 엑셀 파일로 내려받았습니다.`)

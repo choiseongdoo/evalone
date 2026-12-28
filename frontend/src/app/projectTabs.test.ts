@@ -6,6 +6,7 @@ import { nextActionFor, projectTabsFor } from './projectTabs'
 function summary(status: ProjectStatus, counts: Partial<Omit<ProjectSummary, 'project'>> = {}): ProjectSummary {
   return {
     project: { id: 1, status } as Project,
+    departmentName: '총무처 구매팀',
     vendorCount: 3,
     evaluatorCount: 7,
     submittedCount: 0,

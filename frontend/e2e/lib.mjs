@@ -7,8 +7,9 @@
  * 있어 넘어가지 않으므로 컨텍스트마다 따로 로그인해야 한다. 3단계에서 서버가 생기면 이 넘겨주기는
  * 필요 없다.
  */
-import { mkdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -38,17 +39,29 @@ function findFreePort() {
 /**
  * vite 개발 서버를 빈 포트에 띄운다. 돌려주는 close()로 끈다.
  * vite 명령이 아니라 API로 띄우므로 이미 떠 있는 다른 개발 서버와 부딪히지 않는다.
+ *
+ * 의존성 캐시(node_modules/.vite)는 같은 프로젝트의 개발 서버가 함께 쓴다. 한쪽이 캐시를 다시 만들면
+ * 다른 쪽 화면이 모듈을 처음 불러올 때 "504 Outdated Optimize Dep"으로 실패하므로, 캐시를 임시 폴더에
+ * 따로 두고 close()에서 지운다.
  */
 export async function startDevServer() {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'evalone-e2e-vite-'))
   const port = await findFreePort()
   const server = await createServer({
     root: FRONTEND_DIR,
+    cacheDir,
     logLevel: 'error',
     clearScreen: false,
     server: { host: '127.0.0.1', port, strictPort: true, open: false },
   })
   await server.listen()
-  return { baseUrl: `http://127.0.0.1:${port}`, close: () => server.close() }
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: async () => {
+      await server.close()
+      await rm(cacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    },
+  }
 }
 
 /** Chrome으로 띄우고, 없으면 Edge로 띄운다. */

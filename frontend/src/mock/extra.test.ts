@@ -13,7 +13,7 @@ describe('점수 직접 입력과 동점 처리', () => {
     const project = await admin.createProject({
       code: '2027-020',
       name: '연구실 안전관리 시스템 구축',
-      department: null,
+      departmentId: 1,
       description: null,
       budgetAmount: null,
       estimatedPrice: null,
@@ -22,14 +22,13 @@ describe('점수 직접 입력과 동점 처리', () => {
     })
     // 정성 60점(직접 입력) + 정량 40점. 가격 항목은 없다.
     const bundle = await admin.saveCriteria(project.id, [
-      { evalType: 'QUAL', name: '기술', description: null, maxScore: 60 },
-      { evalType: 'QUANT', name: '실적', description: null, maxScore: 40 },
+      { evalType: 'QUAL', name: '기술', description: null, maxScore: 60, scoringMethod: 'DIRECT' },
+      { evalType: 'QUANT', name: '실적', description: null, maxScore: 40, scoringMethod: null },
     ])
     const qualId = bundle.criteria.find((row) => row.evalType === 'QUAL')!.id
     const quantId = bundle.criteria.find((row) => row.evalType === 'QUANT')!.id
     await admin.saveSettings(project.id, {
       totalScore: 100,
-      scoringMethod: 'DIRECT',
       commentRequired: false,
       trimMode: 'NONE',
       decimalPlaces: 2,
@@ -54,8 +53,8 @@ describe('점수 직접 입력과 동점 처리', () => {
     await admin.openProject(project.id)
 
     const evaluator = await browser.as('eval1')
-    await evaluator.signPledge(project.id, 'SECURITY', { signerName: '평가위원1' })
-    await evaluator.signPledge(project.id, 'CONFLICT', { signerName: '평가위원1', hasConflict: false })
+    await evaluator.signPledge(project.id, 'SECURITY', { templateId: 1, signerName: '평가위원1' })
+    await evaluator.signPledge(project.id, 'CONFLICT', { templateId: 2, signerName: '평가위원1', hasConflict: false })
     await expectApiError(evaluator.saveScore(project.id, vendorA, qualId, { score: 61 }), 'VALIDATION')
     await expectApiError(evaluator.saveScore(project.id, vendorA, qualId, { score: -1 }), 'VALIDATION')
     await expectApiError(evaluator.saveScore(project.id, vendorA, qualId, { score: 50.123 }), 'VALIDATION')
@@ -194,10 +193,10 @@ describe('접속·변경 기록 조회', () => {
     expect(all.length).toBeGreaterThan(10)
     // 최신부터
     expect(all.map((row) => row.id)).toEqual([...all.map((row) => row.id)].sort((a, b) => b - a))
-    expect(all[0]).toMatchObject({ action: 'LOGIN', actorId: 1, actorName: '구매담당1', projectId: null })
+    expect(all[0]).toMatchObject({ action: 'LOGIN', actorId: 1, actorName: '전체관리자1', projectId: null })
 
     const byActor = await admin.listAuditLogs({ actorId: 3 })
-    expect(byActor.map((row) => row.action).sort()).toEqual(['EVALUATION_SUBMIT', 'PLEDGE_SIGN'])
+    expect(byActor.map((row) => row.action).sort()).toEqual(['EVALUATION_SUBMIT', 'PLEDGE_SIGN', 'PLEDGE_SIGN'])
     expect((await admin.listAuditLogs({ projectId: PROJECT, action: 'EVALUATION_SUBMIT' })).map((row) => row.actorName)).toEqual([
       '평가위원5',
       '평가위원4',

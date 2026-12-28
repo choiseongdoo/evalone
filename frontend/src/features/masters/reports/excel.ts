@@ -3,6 +3,7 @@
  * exceljs는 크기가 커서 내려받기를 누를 때 동적으로 불러온다(첫 화면 묶음에 넣지 않는다).
  */
 import type { Borders, Workbook, Worksheet } from 'exceljs'
+import { formatNumber } from '../../../ui/format'
 import { cellText, columnAlign, firstColumnSpans } from './docModel'
 import type { DocCell, DocPage, DocTable } from './docModel'
 
@@ -55,8 +56,10 @@ function excelValue(cell: DocCell): { value: string | number; numFmt?: string } 
   if (cell.value === null || !Number.isFinite(cell.value)) return { value: cellText(cell) }
   if (cell.kind === 'score') return { value: cell.value, numFmt: scoreFormat(cell.decimals, cell.paren === true) }
   if (cell.kind === 'money') return { value: cell.value, numFmt: '#,##0"원"' }
-  const maxDecimals = cell.maxDecimals ?? 4
-  return { value: cell.value, numFmt: maxDecimals > 0 ? `#,##0.${'#'.repeat(maxDecimals)}` : '#,##0' }
+  // "#,##0.####"은 엑셀에서 정수가 "10."으로 보이므로, 화면에 보이는 소수 자릿수만큼만 적는다.
+  const decimals = formatNumber(cell.value, cell.maxDecimals ?? 4).split('.')[1]?.length ?? 0
+  const body = decimals > 0 ? `#,##0.${'0'.repeat(decimals)}` : '#,##0'
+  return { value: cell.value, numFmt: cell.paren ? `"("${body}")"` : body }
 }
 
 interface SheetWriter {
@@ -118,7 +121,7 @@ function writeTable(writer: SheetWriter, table: DocTable): void {
 
   const spans = firstColumnSpans(table)
   const firstRow = writer.row
-  table.rows.forEach((row, rowIndex) => {
+  table.rows.forEach((row) => {
     let lines = 1
     table.columns.forEach((column, index) => {
       const source = row.cells[index] ?? null
@@ -139,8 +142,11 @@ function writeTable(writer: SheetWriter, table: DocTable): void {
     })
     // 엑셀의 행 높이 한도(409)를 넘지 않게 한다.
     if (lines > 1) sheet.getRow(writer.row).height = Math.min(lines, 25) * 16
-    if (spans[rowIndex] > 1) sheet.mergeCells(firstRow + rowIndex, 1, firstRow + rowIndex + spans[rowIndex] - 1, 1)
     writer.row += 1
+  })
+  // 행을 모두 쓴 뒤에 합친다. 먼저 합치면 아래 행의 빈 값이 합친 칸의 글자를 지운다.
+  spans.forEach((span, rowIndex) => {
+    if (span > 1) sheet.mergeCells(firstRow + rowIndex, 1, firstRow + rowIndex + span - 1, 1)
   })
 
   for (const text of table.notes ?? []) writeMergedLine(writer, `※ ${text}`, { color: 'FF444444' })

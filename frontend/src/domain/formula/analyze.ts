@@ -4,7 +4,7 @@
  */
 import { CalcError } from './ast'
 import type { Node } from './ast'
-import { evaluate, roundingDigits } from './evaluate'
+import { evaluate, isZero, roundingDigits } from './evaluate'
 import {
   findFunction,
   findVariable,
@@ -157,7 +157,7 @@ export function analyze(node: Node, scope: Scope, issues: AnalyzeIssue[]): Value
       if (node.op === '/' && isConstant(node.right)) {
         try {
           const divisor = evaluate(node.right, new Map())
-          if (typeof divisor !== 'boolean' && divisor.isZero()) {
+          if (typeof divisor !== 'boolean' && isZero(divisor)) {
             issues.push({
               position: node.pos,
               message: '0으로 나누는 수식입니다. 나누는 값을 0이 아닌 값으로 고치세요.',
@@ -220,7 +220,7 @@ export function analyze(node: Node, scope: Scope, issues: AnalyzeIssue[]): Value
       if ((name === '반올림' || name === '버림' || name === '올림') && isConstant(node.args[1])) {
         try {
           const digits = evaluate(node.args[1], new Map())
-          if (typeof digits !== 'boolean') roundingDigits(name, digits)
+          if (typeof digits !== 'boolean') roundingDigits(name, digits.value)
         } catch (error) {
           if (error instanceof CalcError && error.code === 'BAD_ARGUMENT') {
             issues.push({ position: node.args[1].pos, message: error.message })

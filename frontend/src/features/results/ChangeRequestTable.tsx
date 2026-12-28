@@ -19,7 +19,8 @@ export interface ChangeRequestTableProps {
   empty?: ReactNode
 }
 
-const OWN_REQUEST_REASON = '본인이 등록한 요청입니다. 다른 관리자가 승인하거나 반려해야 합니다.'
+const OWN_REQUEST_REASON = '본인이 등록한 요청은 다른 관리자가 처리합니다.'
+const OWN_REQUEST_DEPT_HINT = '우리 부서에 다른 관리자가 없으면 전체관리자가 처리합니다.'
 const CONFIRMED_REASON = '결과가 확정된 사업입니다. 승인하려면 먼저 집계·순위에서 확정을 취소하세요.'
 
 export function ChangeRequestTable({ items, showProject = false, empty = '변경 요청이 없습니다.' }: ChangeRequestTableProps) {
@@ -137,14 +138,19 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
                   )}
                 </td>
                 <td>
-                  {waiting ? (
+                  {waiting && own ? (
+                    <span className="results-cell-sub">
+                      {OWN_REQUEST_REASON}
+                      {user?.role === 'DEPT_ADMIN' && ` ${OWN_REQUEST_DEPT_HINT}`}
+                    </span>
+                  ) : waiting ? (
                     <div className="stack stack--sm">
                       <div className="row">
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={own || confirmedProject || pending}
-                          title={own ? OWN_REQUEST_REASON : confirmedProject ? CONFIRMED_REASON : undefined}
+                          disabled={confirmedProject || pending}
+                          title={confirmedProject ? CONFIRMED_REASON : undefined}
                           onClick={() => void approve(item)}
                         >
                           승인
@@ -152,18 +158,13 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
                         <Button
                           size="sm"
                           variant="danger"
-                          disabled={own || pending}
-                          title={own ? OWN_REQUEST_REASON : undefined}
+                          disabled={pending}
                           onClick={() => void reject(item)}
                         >
                           반려
                         </Button>
                       </div>
-                      {own ? (
-                        <span className="results-cell-sub">{OWN_REQUEST_REASON}</span>
-                      ) : (
-                        confirmedProject && <span className="results-cell-sub">{CONFIRMED_REASON}</span>
-                      )}
+                      {confirmedProject && <span className="results-cell-sub">{CONFIRMED_REASON}</span>}
                     </div>
                   ) : request.status === 'APPROVED' ? (
                     <span className="results-cell-sub">위원이 다시 제출하면 완료됩니다.</span>

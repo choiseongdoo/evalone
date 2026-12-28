@@ -13,12 +13,21 @@ export type IsoDateTime = string
 // 선택값
 // ---------------------------------------------------------------------------
 
-export type Role = 'ADMIN' | 'EVALUATOR'
+/**
+ * ADMIN: 전체관리자(모든 부서). DEPT_ADMIN: 부서관리자(소속 부서의 사업만). EVALUATOR: 평가위원.
+ * 두 관리자를 함께 가리킬 때는 isAdminRole을 쓴다.
+ */
+export type Role = 'ADMIN' | 'DEPT_ADMIN' | 'EVALUATOR'
 export type EvaluatorType = 'INTERNAL' | 'EXTERNAL'
 export type AuthProvider = 'LOCAL' | 'SSO'
 
 export type ProjectStatus = 'DRAFT' | 'OPEN' | 'CONFIRMED'
+/** 정성 문항의 입력 방식. 문항마다 정한다. */
 export type ScoringMethod = 'GRADE' | 'DIRECT'
+/** 평가등급의 점수를 정하는 방법. RATIO: 배점 대비 비율(%), SCORE: 문항마다 등급별 점수를 직접 적는다. */
+export type GradeInputMode = 'RATIO' | 'SCORE'
+/** SIMULATED: 프로토타입에서 발송 내용만 기록(실제로 보내지 않음). SENT, FAILED는 3단계의 메일 서버 연동에서 쓴다. */
+export type MailStatus = 'SIMULATED' | 'SENT' | 'FAILED'
 export type TrimMode = 'NONE' | 'TOTAL' | 'CRITERION'
 export type RoundingMode = 'ROUND' | 'FLOOR' | 'CEIL'
 export type TieBreakRule = 'TECH_SCORE' | 'NONE'
@@ -35,10 +44,12 @@ export type NegotiationStatus = 'WAITING' | 'IN_PROGRESS' | 'AGREED' | 'FAILED'
 
 /** 화면 표시명. 코드에는 영문 값을, 화면에는 이 표시명을 쓴다. */
 export const LABELS = {
-  role: { ADMIN: '관리자', EVALUATOR: '평가위원' },
+  role: { ADMIN: '전체관리자', DEPT_ADMIN: '부서관리자', EVALUATOR: '평가위원' },
   evaluatorType: { INTERNAL: '내부', EXTERNAL: '외부' },
   projectStatus: { DRAFT: '준비', OPEN: '평가중', CONFIRMED: '확정' },
   scoringMethod: { GRADE: '등급 선택', DIRECT: '점수 직접 입력' },
+  gradeInputMode: { RATIO: '배점 대비 비율(%)', SCORE: '점수로 입력' },
+  mailStatus: { SIMULATED: '시연(발송 안 함)', SENT: '발송', FAILED: '실패' },
   trimMode: { NONE: '제외 안 함', TOTAL: '위원 합계 기준', CRITERION: '항목 기준' },
   roundingMode: { ROUND: '반올림', FLOOR: '버림', CEIL: '올림' },
   tieBreakRule: { TECH_SCORE: '기술점수 우선', NONE: '동순위(관리자 지정)' },
@@ -61,6 +72,29 @@ export const LABELS = {
 // 사용자와 업체
 // ---------------------------------------------------------------------------
 
+/** 부서관리자까지 포함한 관리자인가 */
+export function isAdminRole(role: Role): boolean {
+  return role === 'ADMIN' || role === 'DEPT_ADMIN'
+}
+
+/**
+ * 이 위원을 그 부서의 사업에 배정할 수 있는지. 공용 위원과 그 부서 소속 위원만 된다.
+ * 다른 부서 소속 위원을 배정하면, 그 부서의 관리자가 비밀번호를 초기화하고 위원으로 들어가 남의 사업을 볼 수 있다.
+ */
+export function canEvaluateFor(user: Pick<User, 'departmentId'>, projectDepartmentId: Id): boolean {
+  return user.departmentId === null || user.departmentId === projectDepartmentId
+}
+
+/** 부서. 사업은 부서에 속하고, 부서관리자는 소속 부서의 사업만 관리한다. */
+export interface Department {
+  id: Id
+  name: string
+  /** false면 새 사업과 새 계정에 고를 수 없다. 기존 사업은 그대로다. */
+  isActive: boolean
+  createdAt: IsoDateTime
+  updatedAt: IsoDateTime
+}
+
 export interface User {
   id: Id
   loginId: string
@@ -68,6 +102,11 @@ export interface User {
   role: Role
   /** 평가위원만 값이 있다. */
   evaluatorType: EvaluatorType | null
+  /**
+   * DEPT_ADMIN: 소속 부서(필수). EVALUATOR: 이 위원을 관리하는 부서이며 null이면 모든 부서가 쓰는 공용 위원.
+   * ADMIN: 항상 null.
+   */
+  departmentId: Id | null
   affiliation: string | null
   position: string | null
   phone: string | null
@@ -131,10 +170,11 @@ export interface PriceFormula {
 export interface PriceCalcTrace {
   /** 산식이 실제로 쓴 변수와 값 */
   variables: { name: string; value: string }[]
+  /** 보조 값. 끝자리 오차를 정리해 적은 값이며, 계산에는 정리하지 않은 값을 쓴다. */
   definitions: { name: string; value: string }[]
   /** 적용된 구간의 순번(0부터) */
   branchIndex: number
-  /** 자릿수 처리 전 값 */
+  /** 자릿수 처리 전 값. 끝자리 오차를 정리한 것으로, 이 값의 자릿수를 맞추면 roundedValue가 된다. */
   rawValue: string
   /** 자릿수 처리 후, 범위 제한 전 값 */
   roundedValue: number
@@ -177,7 +217,8 @@ export interface PriceFormulaTemplate {
 export interface ProjectSettings {
   /** 사업 총점. 최하위 항목 배점 합계와 같아야 개시된다. */
   totalScore: number
-  scoringMethod: ScoringMethod
+  /** 평가등급의 점수를 정하는 방법. 사업 전체에 하나다. saveGradeLevels로 바꾼다. */
+  gradeInputMode: GradeInputMode
   /** 업체별 종합의견 필수 여부 */
   commentRequired: boolean
   trimMode: TrimMode
@@ -195,7 +236,8 @@ export interface Project extends ProjectSettings {
   id: Id
   code: string
   name: string
-  department: string | null
+  /** 발주부서. 부서관리자의 접근 범위를 정한다. */
+  departmentId: Id
   description: string | null
   budgetAmount: number | null
   estimatedPrice: number | null
@@ -220,13 +262,20 @@ export interface Criterion {
   /** 배점. 하위 항목이 있으면 null(하위 합계로 계산). */
   maxScore: number | null
   sortOrder: number
+  /** 정성(QUAL) 최하위 문항만 값이 있다. 상위 항목, 정량, 가격은 null */
+  scoringMethod: ScoringMethod | null
+  /**
+   * 등급별 점수. gradeInputMode가 SCORE이고 scoringMethod가 GRADE인 문항만 값이 있다.
+   * 아직 정하지 않았으면 null이며, 이 상태로는 개시할 수 없다. RATIO면 항상 null(배점 × 비율로 계산).
+   */
+  gradeScores: { gradeLevelId: Id; score: number }[] | null
 }
 
 export interface GradeLevel {
   id: Id
   projectId: Id
   label: string
-  /** 배점 대비 비율(%) 0~100 */
+  /** 배점 대비 비율(%) 0~100. gradeInputMode가 SCORE면 계산에 쓰지 않는다. */
   ratio: number
   sortOrder: number
 }
@@ -305,6 +354,21 @@ export interface Pledge {
   ipAddress: string | null
   /** 관리자가 서약을 초기화한 시각. null이면 유효. */
   voidedAt: IsoDateTime | null
+}
+
+/** 평가위원에게 보낸 안내 메일 한 통의 기록. 추가만 가능하다. 발송은 선택 기능이며 개시·확정 조건이 아니다. */
+export interface EvaluatorMail {
+  id: Id
+  projectId: Id
+  projectEvaluatorId: Id
+  /** 발송 시점의 주소 */
+  toEmail: string
+  subject: string
+  body: string
+  status: MailStatus
+  errorMessage: string | null
+  sentBy: Id
+  sentAt: IsoDateTime
 }
 
 // ---------------------------------------------------------------------------
@@ -501,6 +565,8 @@ export type AuditAction =
   | 'LOGOUT'
   | 'PASSWORD_CHANGE'
   | 'PASSWORD_RESET'
+  | 'DEPARTMENT_CREATE'
+  | 'DEPARTMENT_UPDATE'
   | 'USER_CREATE'
   | 'USER_UPDATE'
   | 'VENDOR_CREATE'
@@ -525,10 +591,12 @@ export type AuditAction =
   | 'EVALUATOR_UNASSIGN'
   | 'EVALUATOR_EXCLUDE'
   | 'EVALUATOR_RESTORE'
+  | 'EVALUATOR_MAIL_SEND'
   | 'PLEDGE_SIGN'
   | 'PLEDGE_RESET'
   | 'QUANT_SCORE_SAVE'
   | 'BID_PRICE_SAVE'
+  | 'MANUAL_PRICE_SAVE'
   | 'EVALUATION_SUBMIT'
   | 'EVALUATION_RESUBMIT'
   | 'CHANGE_REQUEST_CREATE'

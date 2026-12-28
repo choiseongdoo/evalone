@@ -5,14 +5,17 @@
 import { paths } from '../../app'
 import { useEvalProject } from '../../features/eval/evalContext'
 import '../../features/eval/eval.css'
-import { buildSections, leavesOf, nextVendorToEvaluate } from '../../features/eval/model'
+import { buildSections, isGradeItem, leavesOf, nextVendorToEvaluate } from '../../features/eval/model'
 import { ProposalButtons } from '../../features/eval/ProposalButtons'
 import { BottomBar, ButtonLink, Card, Notice, formatNumber } from '../../ui'
 
 export default function GuidePage() {
   const { view, projectId } = useEvalProject()
   const leaves = leavesOf(buildSections(view.criteria))
-  const byGrade = view.project.scoringMethod === 'GRADE'
+  const gradeCount = leaves.filter(isGradeItem).length
+  const directCount = leaves.length - gradeCount
+  const mixed = gradeCount > 0 && directCount > 0
+  const byRatio = view.project.gradeInputMode === 'RATIO'
   const target = nextVendorToEvaluate(view)
   const started = view.evaluations.length > 0
   const startLabel = view.step === 'REEVALUATE' ? '다시 평가하기' : started ? '이어서 평가하기' : '평가 시작하기'
@@ -31,20 +34,25 @@ export default function GuidePage() {
               {formatNumber(view.qualMax)}점)으로 평가합니다. 업체는 오가며 평가할 수 있습니다.
             </li>
             <li>
-              {byGrade ? (
+              {mixed && <>항목에 따라 등급을 고르거나 점수를 직접 적습니다. 어느 쪽인지는 평가 화면의 항목마다 나와 있습니다. </>}
+              {gradeCount > 0 && (
                 <>
-                  항목마다 <strong>등급</strong>을 하나 고릅니다. 고른 등급에 따라 그 항목 배점의 일정 비율이 점수가 됩니다.
-                  <ul className="eval-grade-list" aria-label="등급별 점수 비율">
+                  {mixed ? `${gradeCount}개 항목은 ` : '항목마다 '}
+                  <strong>등급</strong>을 하나 고릅니다.{' '}
+                  {byRatio
+                    ? '고른 등급에 따라 그 항목 배점의 일정 비율이 점수가 됩니다.'
+                    : '등급마다 받는 점수는 항목마다 정해져 있고, 등급 버튼에 함께 나옵니다.'}
+                  <ul className="eval-grade-list" aria-label={byRatio ? '등급별 점수 비율' : '등급(높은 등급부터)'}>
                     {view.gradeLevels.map((grade) => (
-                      <li key={grade.id}>
-                        {grade.label} = 배점의 {formatNumber(grade.ratio)}%
-                      </li>
+                      <li key={grade.id}>{byRatio ? `${grade.label} = 배점의 ${formatNumber(grade.ratio)}%` : grade.label}</li>
                     ))}
                   </ul>
                 </>
-              ) : (
+              )}
+              {directCount > 0 && (
                 <>
-                  항목마다 <strong>0점부터 그 항목의 배점까지</strong> 점수를 직접 입력합니다. 소수 둘째 자리까지 넣을 수 있습니다.
+                  {mixed ? `${directCount}개 항목은 ` : '항목마다 '}
+                  <strong>0점부터 그 항목의 배점까지</strong> 점수를 직접 입력합니다. 소수 둘째 자리까지 넣을 수 있습니다.
                 </>
               )}
             </li>

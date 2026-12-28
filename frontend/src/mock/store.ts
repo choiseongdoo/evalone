@@ -1,14 +1,18 @@
 /**
  * 프로토타입의 저장소 계층. 전체 자료를 localStorage의 한 키에 JSON으로 두고,
- * 저장할 때마다 docs/04-erd.md 4.4의 "DB에서 강제하는 규칙"을 검사한다(트리거와 UNIQUE 인덱스의 대역).
+ * 저장할 때마다 docs/04-erd.md 4.4의 "DB에서 강제하는 규칙"을 검사한다(트리거, UNIQUE 인덱스, CHECK 제약의 대역).
  *
  * 3단계에서는 이 파일 대신 SQLite의 제약과 트리거가 같은 일을 한다.
  */
+import type { ReportData } from '../api/contract'
+import { LABELS, canEvaluateFor } from '../domain/types'
 import type {
   AuditLog,
   ChangeRequest,
   Criterion,
+  Department,
   Evaluation,
+  EvaluatorMail,
   GradeLevel,
   Id,
   IsoDateTime,
@@ -49,8 +53,8 @@ export function createMemoryStorage(): KeyValueStore {
   }
 }
 
-/** 전체 자료를 담는 localStorage 키 */
-export const DB_KEY = 'evalone:db:v1'
+/** 전체 자료를 담는 localStorage 키. 저장 형식이 바뀌면 번호를 올린다. 이전 형식(v1)의 자료는 읽지 않고 그대로 둔다. */
+export const DB_KEY = 'evalone:db:v2'
 /** 로그인 세션을 담는 sessionStorage 키(탭마다 따로) */
 export const SESSION_KEY = 'evalone:session:v1'
 
@@ -76,9 +80,18 @@ export interface ReopenSnapshot {
   }[]
 }
 
-/** 확정 버전에 함께 보관하는 집계표 머리 정보(배점 합계, 제외 적용 여부, 안내 문구) */
+/**
+ * 확정 버전에 함께 보관하는 집계표 머리 정보(배점 합계, 제외 적용 여부, 안내 문구)와 확정 시점의 이름들.
+ * 확정한 뒤 업체, 계정, 부서의 이름을 고쳐도 확정된 결과보고서는 이 값으로 출력한다.
+ */
 export interface ResultExtra {
   resultVersionId: Id
+  departmentName: string
+  confirmedByName: string
+  evaluators: ReportData['evaluators']
+  vendors: ReportData['vendors']
+  /** 가격 산식 변경 기록의 변경자 이름(userId → 이름) */
+  formulaChangerNames: Record<string, string>
   qualMax: number
   quantMax: number
   techMax: number
@@ -88,9 +101,10 @@ export interface ResultExtra {
 }
 
 export interface Db {
-  schemaVersion: 1
+  schemaVersion: 2
   /** 테이블별로 마지막에 쓴 id */
   seq: Record<string, number>
+  departments: Department[]
   users: UserRow[]
   vendors: Vendor[]
   projects: Project[]
@@ -103,6 +117,8 @@ export interface Db {
   projectEvaluators: ProjectEvaluator[]
   pledgeTemplates: PledgeTemplate[]
   pledges: Pledge[]
+  /** 추가만 가능하다. */
+  evaluatorMails: EvaluatorMail[]
   evaluations: Evaluation[]
   scores: Score[]
   quantScores: QuantScore[]
@@ -120,8 +136,9 @@ export interface Db {
 
 export function emptyDb(): Db {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     seq: {},
+    departments: [],
     users: [],
     vendors: [],
     projects: [],
@@ -134,6 +151,7 @@ export function emptyDb(): Db {
     projectEvaluators: [],
     pledgeTemplates: [],
     pledges: [],
+    evaluatorMails: [],
     evaluations: [],
     scores: [],
     quantScores: [],
@@ -160,7 +178,7 @@ export function parseDb(raw: string | null): Db | null {
   if (raw === null || raw === '') return null
   try {
     const parsed = JSON.parse(raw) as Partial<Db> | null
-    if (parsed === null || typeof parsed !== 'object' || parsed.schemaVersion !== 1) return null
+    if (parsed === null || typeof parsed !== 'object' || parsed.schemaVersion !== 2) return null
     // 빠진 테이블이 있어도 읽을 수 있게 빈 값으로 채운다.
     return { ...emptyDb(), ...parsed } as Db
   } catch {
@@ -201,11 +219,12 @@ function assertUnique<T>(rows: T[], keyOf: (row: T) => string | null, message: s
   }
 }
 
-const APPEND_ONLY_TABLES = ['scoreChanges', 'priceFormulaChanges', 'auditLogs'] as const
+const APPEND_ONLY_TABLES = ['scoreChanges', 'priceFormulaChanges', 'evaluatorMails', 'resultExtras', 'auditLogs'] as const
 
 const SETTING_KEYS = [
+  'departmentId',
   'totalScore',
-  'scoringMethod',
+  'gradeInputMode',
   'commentRequired',
   'trimMode',
   'decimalPlaces',
@@ -214,12 +233,88 @@ const SETTING_KEYS = [
   'negotiationThresholdRate',
 ] as const
 
+function assertChoice(value: unknown, choices: object, column: string): void {
+  if (typeof value !== 'string' || !Object.hasOwn(choices, value)) {
+    throw new StorageRuleError(`${column}: 정해진 값이 아닙니다. (${String(value)})`)
+  }
+}
+
+function assertOptionalChoice(value: unknown, choices: object, column: string): void {
+  if (value !== null) assertChoice(value, choices, column)
+}
+
+function assertNotNegative(value: number, column: string): void {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new StorageRuleError(`${column}: 점수는 0 이상이어야 합니다. (${String(value)})`)
+  }
+}
+
+/** CHECK 제약의 대역: 선택값과 점수의 아래쪽 범위. 배점 이하인지는 다른 테이블을 봐야 하므로 API에서 검사한다. */
+function assertChecks(db: Db): void {
+  for (const row of db.users) {
+    assertChoice(row.role, LABELS.role, 'users.role')
+    assertOptionalChoice(row.evaluatorType, LABELS.evaluatorType, 'users.evaluator_type')
+    assertChoice(row.authProvider, { LOCAL: 1, SSO: 1 }, 'users.auth_provider')
+    if (row.role === 'DEPT_ADMIN' ? row.departmentId === null : row.role === 'ADMIN' && row.departmentId !== null) {
+      throw new StorageRuleError('users.department_id: 부서관리자는 소속 부서가 있어야 하고 전체관리자는 없어야 합니다.')
+    }
+  }
+  for (const row of db.projects) {
+    assertChoice(row.status, LABELS.projectStatus, 'projects.status')
+    assertChoice(row.gradeInputMode, LABELS.gradeInputMode, 'projects.grade_input_mode')
+    assertChoice(row.trimMode, LABELS.trimMode, 'projects.trim_mode')
+    assertChoice(row.roundingMode, LABELS.roundingMode, 'projects.rounding_mode')
+    assertChoice(row.tieBreakRule, LABELS.tieBreakRule, 'projects.tie_break_rule')
+    assertNotNegative(row.totalScore, 'projects.total_score')
+  }
+  for (const row of db.criteria) {
+    assertChoice(row.evalType, LABELS.evalType, 'criteria.eval_type')
+    assertOptionalChoice(row.scoringMethod, LABELS.scoringMethod, 'criteria.scoring_method')
+    if (row.maxScore !== null) assertNotNegative(row.maxScore, 'criteria.max_score')
+    for (const entry of row.gradeScores ?? []) assertNotNegative(entry.score, 'criteria.grade_scores')
+  }
+  for (const row of db.gradeLevels) assertNotNegative(row.ratio, 'grade_levels.ratio')
+  for (const row of db.projectVendors) {
+    assertChoice(row.status, LABELS.participationStatus, 'project_vendors.status')
+    if (row.manualPriceScore !== null) assertNotNegative(row.manualPriceScore, 'project_vendors.manual_price_score')
+  }
+  for (const row of db.proposals) assertChoice(row.docType, LABELS.proposalDocType, 'proposals.doc_type')
+  for (const row of db.projectEvaluators) assertChoice(row.status, LABELS.participationStatus, 'project_evaluators.status')
+  for (const row of db.pledgeTemplates) assertChoice(row.pledgeType, LABELS.pledgeType, 'pledge_templates.pledge_type')
+  for (const row of db.pledges) assertChoice(row.pledgeType, LABELS.pledgeType, 'pledges.pledge_type')
+  for (const row of db.evaluatorMails) assertChoice(row.status, LABELS.mailStatus, 'evaluator_mails.status')
+  for (const row of db.evaluations) assertChoice(row.status, LABELS.evaluationStatus, 'evaluations.status')
+  for (const row of db.scores) assertNotNegative(row.score, 'scores.score')
+  for (const row of db.quantScores) assertNotNegative(row.score, 'quant_scores.score')
+  for (const row of db.changeRequests) assertChoice(row.status, LABELS.changeRequestStatus, 'change_requests.status')
+  for (const row of db.resultVersions) assertChoice(row.status, LABELS.resultVersionStatus, 'result_versions.status')
+  for (const row of db.resultItems) assertOptionalChoice(row.negotiationStatus, LABELS.negotiationStatus, 'result_items.negotiation_status')
+}
+
+/** 트리거의 대역이므로 이번에 달라진 것만 본다. 규칙이 생기기 전에 저장된 배정 때문에 다른 저장이 막히지 않는다. */
+function assertEvaluatorDepartments(prev: Db, next: Db): void {
+  const pairs = (db: Db) => {
+    const users = new Map(db.users.map((row) => [row.id, row]))
+    const projects = new Map(db.projects.map((row) => [row.id, row]))
+    return db.projectEvaluators.flatMap((row) => {
+      const [user, project] = [users.get(row.userId), projects.get(row.projectId)]
+      return user === undefined || project === undefined || canEvaluateFor(user, project.departmentId)
+        ? []
+        : [`${row.id}:${user.departmentId}:${project.departmentId}`]
+    })
+  }
+  const known = new Set(pairs(prev))
+  if (pairs(next).some((pair) => !known.has(pair))) {
+    throw new StorageRuleError('project_evaluators: 부서 소속 위원은 그 부서의 사업에만 배정할 수 있습니다.')
+  }
+}
+
 /**
  * 저장 직전에 부른다. prev는 저장되어 있던 자료, next는 저장하려는 자료다.
  * docs/04-erd.md 4.4의 규칙을 하나라도 어기면 StorageRuleError를 던지고 저장하지 않는다.
  */
 export function assertStorageRules(prev: Db, next: Db): void {
-  // 1. 변경이력, 가격 산식 변경 기록, 접속·변경 기록은 추가만 할 수 있다.
+  // 1. 변경이력, 가격 산식 변경 기록, 안내 메일 기록, 확정 시점 값, 접속·변경 기록은 추가만 할 수 있다.
   for (const table of APPEND_ONLY_TABLES) {
     const before: unknown[] = prev[table]
     const after: unknown[] = next[table]
@@ -228,7 +323,16 @@ export function assertStorageRules(prev: Db, next: Db): void {
     }
   }
 
-  // 2. 확정 결과는 협상 진행 컬럼(negotiationStatus, negotiationNote)만 바꿀 수 있다.
+  // 2. 확정 결과는 협상 진행 컬럼(negotiationStatus, negotiationNote)만, 확정 버전은 상태와 취소 컬럼만 바꿀 수 있다.
+  const nextVersions = new Map(next.resultVersions.map((version) => [version.id, version]))
+  for (const version of prev.resultVersions) {
+    const after = nextVersions.get(version.id)
+    if (after === undefined) throw new StorageRuleError('resultVersions: 확정 버전은 삭제할 수 없습니다.')
+    const strip = (row: ResultVersion) => ({ ...row, status: null, cancelledBy: null, cancelledAt: null, cancelReason: null })
+    if (!same(strip(version), strip(after))) {
+      throw new StorageRuleError('resultVersions: 확정 시점의 저장본은 바꿀 수 없습니다. 확정 취소만 기록할 수 있습니다.')
+    }
+  }
   const nextItems = new Map(next.resultItems.map((item) => [item.id, item]))
   for (const item of prev.resultItems) {
     const after = nextItems.get(item.id)
@@ -255,7 +359,7 @@ export function assertStorageRules(prev: Db, next: Db): void {
     }
   }
 
-  // 4. 평가 개시 후에는 평가항목, 평가등급, 집계 설정을 바꿀 수 없다.
+  // 4. 평가 개시 후에는 평가항목, 평가등급, 집계 설정, 발주부서를 바꿀 수 없다.
   // 5. 확정된 사업의 가격 산식은 바꿀 수 없다.
   const nextProjects = new Map(next.projects.map((project) => [project.id, project]))
   for (const project of prev.projects) {
@@ -268,16 +372,36 @@ export function assertStorageRules(prev: Db, next: Db): void {
       !same(ofProject(prev.gradeLevels), ofProject(next.gradeLevels)) ||
       SETTING_KEYS.some((key) => project[key] !== after[key])
     ) {
-      throw new StorageRuleError('criteria: 평가 개시 후에는 평가항목, 평가등급, 집계 방식을 바꿀 수 없습니다.')
+      throw new StorageRuleError('criteria: 평가 개시 후에는 평가항목, 평가등급, 집계 방식, 발주부서를 바꿀 수 없습니다.')
     }
     if (project.status === 'CONFIRMED' && !same(project.priceFormula, after.priceFormula)) {
       throw new StorageRuleError('projects: 확정된 사업의 가격 산식은 바꿀 수 없습니다.')
     }
   }
 
-  // 6. UNIQUE 제약
+  // 6. 부서 소속 위원은 그 부서의 사업에만 배정된다(배정, 위원의 관리 부서, 사업의 발주부서를 바꿀 때 본다).
+  assertEvaluatorDepartments(prev, next)
+
+  // 7. CHECK 제약
+  assertChecks(next)
+
+  // 8. UNIQUE 제약
+  assertUnique(next.departments, (row) => row.name, 'departments: 부서 이름이 겹칩니다.')
   assertUnique(next.users, (user) => user.loginId.toLowerCase(), 'users: 로그인 아이디가 겹칩니다.')
+  assertUnique(
+    next.users,
+    (user) => (user.externalId === null ? null : `${user.authProvider}:${user.externalId}`),
+    'users: 외부 인증 식별자가 겹칩니다.',
+  )
+  assertUnique(next.vendors, (row) => row.businessNo, 'vendors: 사업자등록번호가 겹칩니다.')
+  assertUnique(next.priceFormulaTemplates, (row) => row.name, 'price_formula_templates: 산식 이름이 겹칩니다.')
+  assertUnique(
+    next.pledgeTemplates,
+    (row) => `${row.pledgeType}:${row.version}`,
+    'pledge_templates: 같은 종류의 양식 버전이 겹칩니다.',
+  )
   assertUnique(next.projects, (project) => project.code, 'projects: 사업번호가 겹칩니다.')
+  assertUnique(next.gradeLevels, (row) => `${row.projectId}:${row.label}`, 'grade_levels: 한 사업의 등급명이 겹칩니다.')
   assertUnique(
     next.projectVendors,
     (row) => `${row.projectId}:${row.vendorId}`,

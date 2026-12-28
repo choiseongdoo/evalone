@@ -14,6 +14,7 @@ import type {
   Criterion,
   CriterionAverage,
   EvaluatorTotal,
+  GradeInputMode,
   GradeLevel,
   Id,
   PriceCalcTrace,
@@ -33,6 +34,44 @@ export function roundScore(value: number | string, decimalPlaces: number, mode: 
 /** 등급 방식의 항목 점수 = 배점 × 등급 비율(%) ÷ 100. 자릿수를 맞추지 않는다. */
 export function gradeToScore(maxScore: number, ratio: number): number {
   return new D(String(maxScore)).times(String(ratio)).div(100).toNumber()
+}
+
+/**
+ * 이 문항에서 이 등급을 골랐을 때의 점수. 등급 점수는 화면과 서버가 모두 이 함수로만 구한다.
+ * RATIO: 배점 × 등급 비율. SCORE: 문항에 적어 둔 등급별 점수. 정할 수 없으면 null.
+ */
+export function gradeScoreOf(
+  criterion: Pick<Criterion, 'maxScore' | 'gradeScores'>,
+  grade: Pick<GradeLevel, 'id' | 'ratio'>,
+  mode: GradeInputMode,
+): number | null {
+  if (mode === 'SCORE') return criterion.gradeScores?.find((entry) => entry.gradeLevelId === grade.id)?.score ?? null
+  return criterion.maxScore === null ? null : gradeToScore(criterion.maxScore, grade.ratio)
+}
+
+/** 부동소수 오차 없이 점수를 더한다. */
+export function sumScores(values: number[]): number {
+  return sumDec(values.map((value) => new D(String(value)))).toNumber()
+}
+
+/**
+ * 직접 입력한 가격점수(MANUAL)를 사업의 자릿수로 맞춘다.
+ * 비어 있거나 0점 미만·배점 초과면 점수를 내지 않고 이유를 돌려준다(그 상태로는 확정할 수 없다).
+ */
+export function manualPriceScoreOf(
+  score: number | null,
+  priceMax: number,
+  settings: Pick<ProjectSettings, 'decimalPlaces' | 'roundingMode'>,
+): { score: number | null; error: string | null } {
+  if (score === null || score === undefined) {
+    return { score: null, error: '가격점수가 입력되지 않았습니다. 가격점수와 산정 근거를 입력하세요.' }
+  }
+  const rounded = Number.isFinite(score) ? roundScore(score, settings.decimalPlaces, settings.roundingMode) : Number.NaN
+  if (!(score >= 0 && score <= priceMax && rounded <= priceMax)) {
+    const shown = score > priceMax || !(score >= 0) ? score : rounded
+    return { score: null, error: `직접 입력한 가격점수 ${shown}점이 0점 이상 ${priceMax}점 이하의 범위를 벗어납니다. 가격점수를 다시 입력하세요.` }
+  }
+  return { score: rounded, error: null }
 }
 
 /** 하위 항목이 없는 항목(점수를 매기는 항목)만 고른다. sortOrder 순(상위의 순서, 그 안에서 하위의 순서). */
@@ -171,7 +210,6 @@ function aggregateQual(
   const criterionAverages: CriterionAverage[] = []
   const trimmedByEvaluator = new Map<Id, 'HIGH' | 'LOW'>()
   let raw: Dec = ZERO
-
   if (count === 0) {
     for (const criterion of qualLeaves) {
       itemAverages.set(criterion.id, ZERO)
@@ -184,6 +222,9 @@ function aggregateQual(
     }
   } else if (canTrim && trimMode === 'CRITERION') {
     // 항목마다 최고 1개, 최저 1개를 빼고 평균한 뒤 항목 평균을 더한다.
+    // 다만 끝자리가 끊긴 평균을 더하면 25/3 × 6 = 50이 49.99…9가 되므로, 정성점수는 남은 점수를
+    // 모두 정확히 더한 뒤 한 번만 나누어 구한다. 항목 평균은 표시와 동점 비교에만 쓴다.
+    let keptSum: Dec = ZERO
     for (const criterion of qualLeaves) {
       const entries = sheets.map((sheet, i) => ({
         evaluatorId: sheet.projectEvaluatorId,
@@ -191,7 +232,9 @@ function aggregateQual(
       }))
       const { high, low } = pickHighLow(entries)
       const kept = entries.filter((entry) => entry.evaluatorId !== high && entry.evaluatorId !== low)
-      const average = sumDec(kept.map((entry) => entry.value)).div(kept.length)
+      const sum = sumDec(kept.map((entry) => entry.value))
+      const average = sum.div(kept.length)
+      keptSum = keptSum.plus(sum)
       itemAverages.set(criterion.id, average)
       criterionAverages.push({
         criterionId: criterion.id,
@@ -199,8 +242,9 @@ function aggregateQual(
         trimmedHighEvaluatorId: high,
         trimmedLowEvaluatorId: low,
       })
-      raw = raw.plus(average)
     }
+    // 항목마다 똑같이 2개씩 빼므로 남은 점수의 수는 모든 항목이 같다.
+    raw = keptSum.div(count - 2)
   } else {
     // NONE이거나 TOTAL. TOTAL이면 위원 합계가 최고·최저인 위원 1명씩을 빼고 평균한다.
     let keptIndexes = sheets.map((_, i) => i)
@@ -313,16 +357,10 @@ export function aggregate(input: AggregateInput): AggregateResult {
     }
   } else if (settings.priceFormula.mode === 'MANUAL') {
     for (const vendor of vendors) {
-      priceByVendor.set(
-        vendor.projectVendorId,
-        vendor.manualPriceScore === null || vendor.manualPriceScore === undefined
-          ? { score: null, error: '가격점수가 입력되지 않았습니다. 가격점수와 산정 근거를 입력하세요.', trace: null }
-          : {
-              score: roundScore(vendor.manualPriceScore, settings.decimalPlaces, settings.roundingMode),
-              error: null,
-              trace: null,
-            },
-      )
+      priceByVendor.set(vendor.projectVendorId, {
+        ...manualPriceScoreOf(vendor.manualPriceScore, totals.price, settings),
+        trace: null,
+      })
     }
   } else {
     const results = computePriceScores(settings.priceFormula, {

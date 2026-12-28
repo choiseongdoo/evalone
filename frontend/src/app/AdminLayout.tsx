@@ -1,6 +1,7 @@
 /** 관리자 화면의 틀: 위쪽 막대 + 왼쪽 메뉴(docs/01-menu.md 1.2) + 본문. 사용 예: <Route element={<AdminLayout />}>...</Route> */
 import { Suspense, useEffect, useId, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { LABELS } from '../domain/types'
 import { Button, ButtonLink } from '../ui/Button'
 import { cx } from '../ui/cx'
 import { Spinner } from '../ui/Spinner'
@@ -9,6 +10,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import { paths } from './paths'
 import { SYSTEM_NAME } from './systemName'
 import { useUiScope } from './useUiScope'
+import './app.css'
 
 interface MenuLink {
   to: string
@@ -20,6 +22,8 @@ interface MenuLink {
 interface MenuGroup {
   label: string
   children: MenuLink[]
+  /** true면 전체관리자에게만 보인다. 주소로 들어오는 것은 AppRoutes의 가드가 막는다. */
+  systemAdminOnly?: boolean
 }
 
 /** 1차 메뉴. 순서와 이름은 docs/01-menu.md 1.2를 따른다. */
@@ -33,7 +37,9 @@ const MENU: (MenuLink | MenuGroup)[] = [
   { to: paths.admin.changeRequests, label: '변경요청 승인' },
   {
     label: '시스템 관리',
+    systemAdminOnly: true,
     children: [
+      { to: paths.admin.departments, label: '부서' },
       { to: paths.admin.accounts, label: '관리자 계정' },
       { to: paths.admin.auditLogs, label: '접속·변경 기록' },
     ],
@@ -77,6 +83,10 @@ export function AdminLayout() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [menuOpen])
 
+  const menu = MENU.filter((item) => !('children' in item && item.systemAdminOnly) || user?.role === 'ADMIN')
+  // 역할과, 부서관리자면 소속 부서
+  const roleText = user ? [LABELS.role[user.role], user.departmentName].filter(Boolean).join(' · ') : ''
+
   async function handleLogout() {
     setLoggingOut(true)
     try {
@@ -104,7 +114,10 @@ export function AdminLayout() {
         </Link>
         <span className="app-topbar__spacer" />
         <div className="app-topbar__user">
-          <span className="app-topbar__user-name">{user?.name} 님</span>
+          <span className="app-topbar__identity" title={roleText}>
+            <span className="app-topbar__user-name">{user?.name} 님</span>
+            <span className="app-topbar__user-role">{roleText}</span>
+          </span>
           <ButtonLink to={paths.password} variant="ghost" size="sm">
             비밀번호 변경
           </ButtonLink>
@@ -125,7 +138,7 @@ export function AdminLayout() {
       )}
       <nav id={sidebarId} className={cx('app-sidebar', menuOpen && 'app-sidebar--open')} aria-label="관리자 메뉴">
         <ul className="app-sidebar__list">
-          {MENU.map((item) =>
+          {menu.map((item) =>
             'children' in item ? (
               <li key={item.label}>
                 <div className="app-sidebar__group-title">{item.label}</div>

@@ -6,6 +6,7 @@ import type { SessionUser } from '../api/contract'
 import { useAuth } from './authContext'
 import { AuthProvider } from './AuthProvider'
 import { GuestOnly, RequireAuth, RequireRole, RoleHome } from './guards'
+import { returnPathFor } from './paths'
 
 const mockApi = vi.hoisted(() => ({
   me: vi.fn(),
@@ -27,6 +28,8 @@ const ADMIN: SessionUser = {
   name: '관리자1',
   role: 'ADMIN',
   evaluatorType: null,
+  departmentId: null,
+  departmentName: null,
   mustChangePassword: false,
 }
 const EVALUATOR: SessionUser = {
@@ -35,6 +38,8 @@ const EVALUATOR: SessionUser = {
   name: '위원1',
   role: 'EVALUATOR',
   evaluatorType: 'EXTERNAL',
+  departmentId: null,
+  departmentName: null,
   mustChangePassword: false,
 }
 
@@ -55,6 +60,38 @@ function LoginStub() {
   )
 }
 
+const DEPT_ADMIN: SessionUser = {
+  ...ADMIN,
+  id: 21,
+  loginId: 'dept1',
+  name: '부서관리자1',
+  role: 'DEPT_ADMIN',
+  departmentId: 2,
+  departmentName: '정보전산원',
+}
+
+function ProjectsStub() {
+  const { logout } = useAuth()
+  return (
+    <div>
+      <h1>사업 목록 화면</h1>
+      <button type="button" onClick={() => void logout()}>
+        로그아웃
+      </button>
+    </div>
+  )
+}
+
+function PasswordStub() {
+  const location = useLocation()
+  return (
+    <div>
+      <h1>비밀번호 변경 화면</h1>
+      <div data-testid="from">{returnPathFor('EVALUATOR', location.state)}</div>
+    </div>
+  )
+}
+
 function renderAt(path: string, state?: unknown) {
   return render(
     <MemoryRouter initialEntries={[{ pathname: path, state }]}>
@@ -66,13 +103,16 @@ function renderAt(path: string, state?: unknown) {
             <Route path="/login" element={<LoginStub />} />
           </Route>
           <Route element={<RequireAuth />}>
-            <Route path="/password" element={<h1>비밀번호 변경 화면</h1>} />
+            <Route path="/password" element={<PasswordStub />} />
           </Route>
-          <Route path="/admin" element={<RequireRole role="ADMIN" />}>
+          <Route path="/admin" element={<RequireRole roles={['ADMIN', 'DEPT_ADMIN']} />}>
             <Route index element={<h1>관리자 첫 화면</h1>} />
-            <Route path="projects" element={<h1>사업 목록 화면</h1>} />
+            <Route path="projects" element={<ProjectsStub />} />
+            <Route element={<RequireRole roles={['ADMIN']} />}>
+              <Route path="accounts" element={<h1>관리자 계정 화면</h1>} />
+            </Route>
           </Route>
-          <Route path="/eval" element={<RequireRole role="EVALUATOR" />}>
+          <Route path="/eval" element={<RequireRole roles={['EVALUATOR']} />}>
             <Route index element={<h1>내 평가 화면</h1>} />
             <Route path="projects/:id/review" element={<h1>확인·제출 화면</h1>} />
           </Route>
@@ -117,6 +157,31 @@ describe('역할 가드', () => {
     expect(await screen.findByRole('heading', { name: '사업 목록 화면' })).toBeInTheDocument()
   })
 
+  it('부서관리자도 관리자 화면에 들어가지만, 전체관리자용 화면에 가면 관리자 첫 화면으로 보낸다', async () => {
+    mockApi.me.mockResolvedValue(DEPT_ADMIN)
+    renderAt('/admin/projects')
+    expect(await screen.findByRole('heading', { name: '사업 목록 화면' })).toBeInTheDocument()
+    cleanup()
+    renderAt('/admin/accounts')
+    expect(await screen.findByRole('heading', { name: '관리자 첫 화면' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '관리자 계정 화면' })).not.toBeInTheDocument()
+  })
+
+  it('전체관리자는 전체관리자용 화면에 들어간다', async () => {
+    mockApi.me.mockResolvedValue(ADMIN)
+    renderAt('/admin/accounts')
+    expect(await screen.findByRole('heading', { name: '관리자 계정 화면' })).toBeInTheDocument()
+  })
+
+  it('안내 메일의 링크로 들어와 임시 비밀번호로 로그인해도 가려던 평가 화면을 기억한다', async () => {
+    mockApi.me.mockResolvedValue(null)
+    mockApi.login.mockResolvedValue({ ...EVALUATOR, mustChangePassword: true })
+    renderAt('/eval/projects/1/review')
+    await userEvent.click(await screen.findByRole('button', { name: '로그인' }))
+    expect(await screen.findByRole('heading', { name: '비밀번호 변경 화면' })).toBeInTheDocument()
+    expect(screen.getByTestId('from')).toHaveTextContent('/eval/projects/1/review')
+  })
+
   it('관리자가 평가위원 화면에 가면 관리자 화면으로 보낸다', async () => {
     mockApi.me.mockResolvedValue(ADMIN)
     renderAt('/eval/projects/1/review')
@@ -159,6 +224,16 @@ describe('역할 가드', () => {
     await userEvent.click(await screen.findByRole('button', { name: '로그인' }))
     expect(await screen.findByRole('heading', { name: '사업 목록 화면' })).toBeInTheDocument()
     expect(mockApi.login).toHaveBeenCalledWith('admin', 'pw')
+  })
+
+  it('로그아웃한 뒤 다른 사람이 로그인하면 앞사람이 보던 주소가 아니라 첫 화면으로 간다', async () => {
+    mockApi.me.mockResolvedValue(ADMIN)
+    mockApi.logout.mockResolvedValue(undefined)
+    mockApi.login.mockResolvedValue(DEPT_ADMIN)
+    renderAt('/admin/projects')
+    await userEvent.click(await screen.findByRole('button', { name: '로그아웃' }))
+    await userEvent.click(await screen.findByRole('button', { name: '로그인' }))
+    expect(await screen.findByRole('heading', { name: '관리자 첫 화면' })).toBeInTheDocument()
   })
 
   it('돌아갈 주소가 다른 화면군이면 쓰지 않고 자기 첫 화면으로 보낸다', async () => {

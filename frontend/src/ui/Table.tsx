@@ -2,6 +2,7 @@
  * 사용 예: <Table caption="참가업체" rows={vendors} rowKey={(v) => v.id} stickyFirstColumn columns={[{ key: 'name', header: '업체', render: (v) => v.name }, { key: 'bid', header: '입찰가격', align: 'right', render: (v) => formatMoney(v.bidPrice) }]} />
  * 머리글이 여러 줄인 표는 <TableScroll stickyFirstColumn><table className="ui-table">...</table></TableScroll>로 직접 그린다.
  */
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { cx } from './cx'
 
@@ -14,16 +15,37 @@ export interface TableScrollProps {
   children: ReactNode
 }
 
-/** 넓은 표를 가로로 스크롤하게 감싸는 틀. 안에 <table className="ui-table">을 둔다. */
+/** 넓은 표를 가로로 스크롤하게 감싸는 틀. 오른쪽에 가려진 열이 있으면 그림자로 알린다. 안에 <table className="ui-table">을 둔다. */
 export function TableScroll({ stickyFirstColumn = false, label, className, children }: TableScrollProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [hasMore, setHasMore] = useState(false)
+
+  useEffect(() => {
+    const element = ref.current
+    if (element === null) return
+    const measure = () => setHasMore(element.scrollWidth - element.clientWidth - element.scrollLeft > 1)
+    element.addEventListener('scroll', measure, { passive: true })
+    // 창 너비나 표 내용이 바뀌면 다시 잰다. 시험 환경(jsdom)에는 ResizeObserver가 없다.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(element)
+    if (element.firstElementChild !== null) observer?.observe(element.firstElementChild)
+    return () => {
+      element.removeEventListener('scroll', measure)
+      observer?.disconnect()
+    }
+  }, [])
+
   return (
-    <div
-      className={cx('ui-table-scroll', stickyFirstColumn && 'ui-table-scroll--sticky-first', className)}
-      role="region"
-      aria-label={label ?? '표'}
-      tabIndex={0}
-    >
-      {children}
+    <div className={cx('ui-table-wrap', hasMore && 'ui-table-wrap--more')}>
+      <div
+        ref={ref}
+        className={cx('ui-table-scroll', stickyFirstColumn && 'ui-table-scroll--sticky-first', className)}
+        role="region"
+        aria-label={label ?? '표'}
+        tabIndex={0}
+      >
+        {children}
+      </div>
     </div>
   )
 }

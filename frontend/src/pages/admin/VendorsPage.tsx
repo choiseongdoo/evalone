@@ -1,6 +1,7 @@
-/** A-13 업체 관리: 업체 기본정보(상호, 사업자등록번호, 담당자)를 등록·수정한다. */
+/** A-13 업체 관리: 업체 기본정보(상호, 사업자등록번호, 담당자)를 등록한다. 여러 부서가 함께 쓰는 자료라 수정은 전체관리자만 한다. */
 import { useMemo, useState } from 'react'
 import { api } from '../../api'
+import { useAuth } from '../../app'
 import type { Vendor } from '../../domain/types'
 import { matchesKeyword } from '../../features/masters/formHelpers'
 import { VendorFormModal } from '../../features/masters/vendors/VendorFormModal'
@@ -10,6 +11,8 @@ import { Button, Card, Field, formatDate, PageHeader, QueryView, Table, TextInpu
 import type { TableColumn } from '../../ui'
 
 export default function VendorsPage() {
+  const { user } = useAuth()
+  const canEdit = user?.role === 'ADMIN'
   const vendorsQuery = useApiQuery(() => api.listVendors(), [])
   const [keyword, setKeyword] = useState('')
   const [formOpen, setFormOpen] = useState(false)
@@ -36,7 +39,9 @@ export default function VendorsPage() {
     { key: 'contactPhone', header: '담당자 연락처', nowrap: true, render: (row) => row.contactPhone ?? '-' },
     { key: 'contactEmail', header: '담당자 이메일', render: (row) => row.contactEmail ?? '-' },
     { key: 'createdAt', header: '등록일', nowrap: true, render: (row) => formatDate(row.createdAt) },
-    {
+  ]
+  if (canEdit) {
+    columns.push({
       key: 'actions',
       header: '관리',
       nowrap: true,
@@ -45,14 +50,19 @@ export default function VendorsPage() {
           수정
         </Button>
       ),
-    },
-  ]
+    })
+  }
 
   return (
     <div className="stack">
       <PageHeader
         title="업체 관리"
-        description="업체 기본정보를 등록·수정합니다. 사업에 참가업체로 지정하는 일은 각 사업의 참가업체·제안서 탭에서 합니다."
+        description={
+          (canEdit
+            ? '업체 기본정보를 등록·수정합니다.'
+            : '업체 기본정보를 보고 등록합니다. 여러 부서가 함께 쓰는 자료라 수정은 전체관리자가 합니다.') +
+          ' 사업에 참가업체로 지정하는 일은 각 사업의 참가업체·제안서 탭에서 합니다.'
+        }
         actions={
           <Button variant="primary" onClick={() => open(null)}>
             업체 등록

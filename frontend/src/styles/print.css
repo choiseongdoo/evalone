@@ -12,13 +12,13 @@
   :root,
   :root[data-scope='eval'] {
     --font-size-base: 11pt;
-    --color-bg: #ffffff;
+    --color-bg: var(--color-print-paper);
   }
 
   html,
   body {
-    background: #ffffff !important;
-    color: #000000 !important;
+    background: var(--color-print-paper) !important;
+    color: var(--color-print-text) !important;
   }
 
   .no-print,
@@ -67,6 +67,9 @@
     background: transparent !important;
   }
 
+  .ui-table-wrap--more::after {
+    display: none;
+  }
   .ui-table-scroll {
     overflow: visible !important;
     border: 0 !important;
@@ -82,14 +85,14 @@
   table th,
   table td {
     position: static !important;
-    border: 1px solid #000000 !important;
+    border: 1px solid var(--color-print-border) !important;
     box-shadow: none !important;
-    background: #ffffff !important;
-    color: #000000 !important;
+    background: var(--color-print-paper) !important;
+    color: var(--color-print-text) !important;
   }
   .ui-table thead th,
   table thead th {
-    background: #eeeeee !important;
+    background: var(--color-print-head-bg) !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -109,14 +112,23 @@
     break-after: avoid;
   }
 
-  .ui-badge {
-    border: 1px solid #000000 !important;
+  .ui-notice {
+    border-color: var(--color-print-border) !important;
     background: transparent !important;
-    color: #000000 !important;
+  }
+  .ui-notice::before {
+    border: 1px solid var(--color-print-border) !important;
+    background: transparent !important;
+    color: var(--color-print-text) !important;
+  }
+  .ui-badge {
+    border: 1px solid var(--color-print-border) !important;
+    background: transparent !important;
+    color: var(--color-print-text) !important;
   }
 
   a {
-    color: #000000 !important;
+    color: var(--color-print-text) !important;
     text-decoration: none !important;
   }
 

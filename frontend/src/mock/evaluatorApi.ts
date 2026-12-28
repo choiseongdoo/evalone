@@ -3,7 +3,7 @@
  * 모든 함수는 로그인한 위원 본인의 배정과 평가만 다룬다. 다른 위원의 것은 볼 수도 고칠 수도 없다.
  */
 import type { EvaluatorApi, MyProjectCard } from '../api/contract'
-import { gradeToScore } from '../domain/scoring'
+import { gradeScoreOf } from '../domain/scoring'
 import type { Evaluation, Id, Project, ProjectEvaluator, ProjectVendor } from '../domain/types'
 import {
   activeVendors,
@@ -12,8 +12,8 @@ import {
   decimalsOf,
   evaluatorStep,
   fail,
-  filledCount,
   findEvaluation,
+  isFilledIn,
   myAssignment,
   myProjectView,
   pledgeStateOf,
@@ -36,12 +36,17 @@ function touch(ctx: Ctx, db: Db, projectEvaluatorId: Id): void {
   db.lastSeen[String(projectEvaluatorId)] = ctx.iso()
 }
 
+/** 제외된 위원은 서약, 입력, 점검, 제출을 할 수 없다. */
+function requireActive(projectEvaluator: ProjectEvaluator): void {
+  if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
+}
+
 /**
  * 평가를 입력하거나 제출할 수 있는 상태인지 본다.
  * 사업이 평가중이고, 위원이 제외되지 않았고, 서약 두 가지를 모두 냈고, 이해충돌 신고가 없어야 한다.
  */
 function requireEvaluable(db: Db, project: Project, projectEvaluator: ProjectEvaluator): void {
-  if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
+  requireActive(projectEvaluator)
   if (project.status === 'CONFIRMED') fail('CONFLICT', '평가 결과가 확정되어 더 이상 입력하거나 제출할 수 없습니다.')
   if (project.status !== 'OPEN') fail('CONFLICT', '아직 평가가 시작되지 않았습니다.')
   const state = pledgeStateOf(db, projectEvaluator.id)
@@ -107,8 +112,8 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
           projectStatus: project.status,
           step: evaluatorStep(db, project, projectEvaluator),
           vendorCount: vendors.length,
-          completedVendorCount: vendors.filter(
-            (vendor) => leaves.length > 0 && filledCount(db, findEvaluation(db, projectEvaluator.id, vendor.id), leaves) === leaves.length,
+          completedVendorCount: vendors.filter((vendor) =>
+            isFilledIn(db, project, findEvaluation(db, projectEvaluator.id, vendor.id), leaves),
           ).length,
           submittedAt: projectEvaluator.submittedAt,
         })
@@ -130,11 +135,15 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
     async signPledge(projectId, pledgeType, input) {
       return ctx.write((db) => {
         const { me, project, projectEvaluator } = scope(db, projectId)
-        if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
+        requireActive(projectEvaluator)
         if (project.status !== 'OPEN') fail('CONFLICT', '평가중인 사업에서만 서약서를 제출할 수 있습니다.')
         if (pledgeType !== 'SECURITY' && pledgeType !== 'CONFLICT') fail('VALIDATION', '서약서의 종류가 올바르지 않습니다.')
         const template = db.pledgeTemplates.find((row) => row.pledgeType === pledgeType && row.isActive)
         if (template === undefined) fail('CONFLICT', '서약서 양식이 등록되어 있지 않습니다. 담당자에게 문의해 주세요.')
+        // 위원이 읽지 않은 문안에 동의한 것으로 저장하지 않는다.
+        if (input?.templateId !== template.id) {
+          fail('CONFLICT', '서약서 양식이 새로 바뀌었습니다. 화면을 새로 고쳐 바뀐 내용을 읽은 뒤 다시 제출해 주세요.')
+        }
         if (validPledges(db, projectEvaluator.id).some((row) => row.pledgeType === pledgeType)) {
           fail('CONFLICT', '이미 제출한 서약서입니다.')
         }
@@ -152,8 +161,9 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
             if (conflictDetail === null) fail('VALIDATION', '"해당 있음"을 고르셨습니다. 어떤 관계인지 내용을 적어 주세요.')
           }
         }
+        const pledgeId = nextId(db, 'pledges')
         db.pledges.push({
-          id: nextId(db, 'pledges'),
+          id: pledgeId,
           projectEvaluatorId: projectEvaluator.id,
           templateId: template.id,
           pledgeType,
@@ -168,7 +178,7 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
         audit(ctx, db, me, 'PLEDGE_SIGN', {
           projectId,
           entityType: 'pledges',
-          entityId: projectEvaluator.id,
+          entityId: pledgeId,
           after: { pledgeType, templateVersion: template.version, hasConflict },
         })
         return myProjectView(db, project, projectEvaluator)
@@ -186,8 +196,8 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
         const max = criterion.maxScore ?? 0
         const existing = db.scores.find((row) => row.evaluationId === evaluation.id && row.criterionId === criterionId)
 
-        // 사업의 입력 방식에 맞는 값만 본다. null이면 그 항목의 입력을 지우고, 주지 않았으면(undefined) 그대로 둔다.
-        const byGrade = project.scoringMethod === 'GRADE'
+        // 문항의 입력 방식에 맞는 값만 본다. null이면 그 항목의 입력을 지우고, 주지 않았으면(undefined) 그대로 둔다.
+        const byGrade = criterion.scoringMethod === 'GRADE'
         const given = byGrade ? input?.gradeLevelId : input?.score
         if (given === null) {
           db.scores = db.scores.filter((row) => row !== existing)
@@ -202,8 +212,10 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
             const grade = projectGradeLevels(db, projectId).find((row) => row.id === given)
             if (grade === undefined) fail('VALIDATION', '고른 등급을 찾을 수 없습니다. 등급을 다시 선택해 주세요.')
             gradeLevelId = grade.id
-            // 등급 방식의 점수는 서버가 배점 × 비율로 계산해 넣는다.
-            score = gradeToScore(max, grade.ratio)
+            // 등급의 점수는 서버가 구해 넣는다(배점 × 비율, 또는 문항에 정해 둔 등급별 점수).
+            const graded = gradeScoreOf(criterion, grade, project.gradeInputMode)
+            if (graded === null) fail('CONFLICT', '이 문항의 등급별 점수가 정해지지 않았습니다. 담당자에게 문의해 주세요.')
+            score = graded
           } else {
             if (typeof given !== 'number' || !Number.isFinite(given) || given < 0 || given > max) {
               fail('VALIDATION', `'${criterion.name}' 점수는 0점 이상 ${max}점 이하로 입력해 주세요.`)
@@ -252,6 +264,7 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
     async checkSubmit(projectId) {
       const db = ctx.read()
       const { project, projectEvaluator } = scope(db, projectId)
+      requireActive(projectEvaluator)
       return submitChecks(db, project, projectEvaluator)
     },
 

@@ -7,12 +7,14 @@ import { api } from '../../../api'
 import type { ProgressRow, ProgressView } from '../../../api'
 import { useProjectContext } from '../../../app'
 import { LABELS } from '../../../domain/types'
+import { unsubmittedMailPath } from '../../../features/mail/mailModel'
 import '../../../features/results/results.css'
 import { SubmitBar } from '../../../features/results/SubmitBar'
 import { useApiQuery, useRunAction } from '../../../hooks'
 import {
   Badge,
   Button,
+  ButtonLink,
   Card,
   cx,
   formatDateTime,
@@ -102,6 +104,13 @@ function ProgressBody({ view, refreshedAt, stale }: { view: ProgressView; refres
               제출 {view.submittedCount} / {view.activeCount}명
             </div>
             <SubmitBar submitted={view.submittedCount} total={view.activeCount} labelHidden />
+            {project.status === 'OPEN' && view.submittedCount < view.activeCount && (
+              <div>
+                <ButtonLink to={unsubmittedMailPath(project.id)} size="sm" variant="ghost">
+                  아직 제출하지 않은 위원에게 안내 메일 쓰기(선택)
+                </ButtonLink>
+              </div>
+            )}
           </div>
           <div className="text-muted text-sm text-right" aria-live="off">
             <div>10초마다 갱신</div>
@@ -211,7 +220,7 @@ function ProgressBody({ view, refreshedAt, stale }: { view: ProgressView; refres
                     ) : row.allSubmitted ? (
                       <>
                         <Badge tone="success">완료</Badge>
-                        <span className="results-cell-sub">{formatDateTime(row.projectEvaluator.submittedAt, '')}</span>
+                        <span className="results-cell-sub nowrap">{formatDateTime(row.projectEvaluator.submittedAt, '')}</span>
                       </>
                     ) : (
                       <span className="text-muted">-</span>

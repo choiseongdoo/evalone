@@ -3,9 +3,10 @@
  * 사용 예: <ScoreSheet view={view} projectVendorId={vendor.projectVendorId} evaluatorName={user.name} />
  */
 import type { MyProjectView } from '../../api'
+import { sumScores } from '../../domain/scoring'
 import type { Id } from '../../domain/types'
 import { Card, TableScroll, cx, formatDateTimeLong, formatNumber } from '../../ui'
-import { buildSections, gradeLabelOf, isBlank, tidy } from './model'
+import { buildSections, gradeLabelOf, isBlank, isGradeItem, leavesOf } from './model'
 
 export interface ScoreSheetProps {
   view: MyProjectView
@@ -19,11 +20,12 @@ export function ScoreSheet({ view, projectVendorId, evaluatorName, pageBreak = f
   const vendor = view.vendors.find((row) => row.projectVendorId === projectVendorId)
   const evaluation = view.evaluations.find((row) => row.projectVendorId === projectVendorId)
   if (!vendor) return null
-  const byGrade = view.project.scoringMethod === 'GRADE'
   const sections = buildSections(view.criteria)
+  // 등급을 고른 문항이 하나라도 있으면 등급 열을 둔다. 점수를 직접 적은 문항은 "-"로 둔다.
+  const byGrade = leavesOf(sections).some(isGradeItem)
   const columns = byGrade ? 5 : 4
   const scores = evaluation?.scores ?? []
-  const total = tidy(scores.reduce((sum, score) => sum + score.score, 0))
+  const total = sumScores(scores.map((score) => score.score))
 
   return (
     <Card title={vendor.vendorName} headingLevel={2} className={cx('eval-sheet', pageBreak && 'print-page-break')}>

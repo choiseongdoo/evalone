@@ -164,6 +164,7 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
 
   // 업체 3곳 평가
   const vendorIds = []
+  let previousTitle = ''
   for (let vendorIndex = 0; vendorIndex < GRADES.length; vendorIndex += 1) {
     // 아직 평가하지 않은 업체의 화면으로 넘어갈 때까지 기다린다.
     await page.waitForURL((url) => {
@@ -172,6 +173,10 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
     })
     const pvId = Number(/\/vendors\/(\d+)$/.exec(page.url())[1])
     vendorIds.push(pvId)
+    // 주소가 바뀐 뒤에도 앞 업체 화면이 잠깐 남아 있으므로, 화면의 업체 이름이 바뀔 때까지 기다린다.
+    const title = page.locator('.eval-vendor-title h2')
+    await title.filter({ hasNotText: previousTitle === '' ? /^$/ : previousTitle }).waitFor()
+    previousTitle = await title.innerText()
     const items = page.locator('.eval-item')
     await items.first().waitFor()
     const grades = GRADES[vendorIndex][index]
@@ -250,6 +255,9 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
         ['getProgress', () => api.getProgress(id)],
         ['listProjectVendors', () => api.listProjectVendors(id)],
         ['getReportData', () => api.getReportData(id)],
+        ['listUsers', () => api.listUsers()],
+        ['listDepartments', () => api.listDepartments()],
+        ['listEvaluatorMails', () => api.listEvaluatorMails(id)],
         ...priceProposalIds.map((proposalId) => [`openProposal(가격제안서 ${proposalId})`, () => api.openProposal(proposalId)]),
       ]) {
         try {
@@ -265,7 +273,7 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
   )
   check(
     Object.values(adminCalls).every((code) => code === 'FORBIDDEN'),
-    '/admin 경로는 평가위원 화면으로 되돌려지고, 관리자용 API(집계, 입찰가격, 진행현황, 참가업체, 보고서)와 가격제안서 열기는 거부됨(FORBIDDEN)',
+    '/admin 경로는 평가위원 화면으로 되돌려지고, 관리자용 API(집계, 입찰가격, 진행현황, 참가업체, 보고서, 계정, 부서, 안내 메일)와 가격제안서 열기는 거부됨(FORBIDDEN)',
     JSON.stringify(adminCalls),
   )
   ok(`평가위원 화면(${seen.join(', ')})의 HTML에 입찰가격과 다른 위원의 이름이 없음`)
@@ -288,7 +296,7 @@ async function scenario(browser, baseUrl) {
   step('admin1 로그인')
   await login(page, 'admin1')
   await page.waitForURL(/\/admin$/)
-  check((await page.locator('.app-topbar__user-name').first().innerText()).includes('구매담당1'), '관리자 화면(대시보드)으로 이동')
+  check((await page.locator('.app-topbar__user-name').first().innerText()).includes('전체관리자1'), '관리자 화면(대시보드)으로 이동')
 
   step('사업의 개시 전 점검 통과 확인')
   await page.getByRole('link', { name: '평가사업', exact: true }).click()

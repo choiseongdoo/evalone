@@ -40,11 +40,13 @@ export function ProjectLayout() {
     </Link>
   )
 
-  if (!validId || (query.error instanceof ApiError && query.error.code === 'NOT_FOUND' && !summary)) {
+  // 보고 있던 사업이 다른 부서로 넘어가면 이전 자료가 남아 있어도 더 보여주지 않는다.
+  // 없는 사업과 볼 수 없는 사업을 구별해 알리지 않는다(docs/01-menu.md 1.4).
+  if (!validId || (query.error instanceof ApiError && query.error.code === 'NOT_FOUND')) {
     return (
       <EmptyState
         title="사업을 찾을 수 없습니다."
-        description="주소가 잘못되었거나 삭제된 사업입니다."
+        description="주소가 잘못되었거나 관리하는 사업이 아닙니다."
         action={<ButtonLink to={paths.admin.projects}>사업 목록으로 가기</ButtonLink>}
       />
     )
@@ -86,7 +88,7 @@ export function ProjectLayout() {
           </div>
           <div className="app-project__meta">
             <span>사업번호 {project.code}</span>
-            {project.department && <span>발주부서 {project.department}</span>}
+            <span>발주부서 {summary.departmentName}</span>
             <span>평가 일시 {formatDateTime(project.evalAt, '미정')}</span>
             <span>참가업체 {summary.vendorCount}곳</span>
             <span>

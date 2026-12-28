@@ -1,6 +1,7 @@
 /** A-04 평가기준의 [다른 사업에서 복사]: 다른 사업의 평가항목, 평가등급, 집계 방식, 가격 산식을 통째로 가져온다. 준비 상태에서만. */
 import { useState } from 'react'
 import { api } from '../../api'
+import type { CriteriaBundle } from '../../api'
 import { LABELS } from '../../domain/types'
 import type { Id } from '../../domain/types'
 import { useApiQuery, useRunAction } from '../../hooks'
@@ -10,14 +11,16 @@ export interface CopyCriteriaModalProps {
   open: boolean
   projectId: Id
   onClose: () => void
+  /** 복사한 뒤의 평가기준을 넘긴다. */
+  onCopied: (bundle: CriteriaBundle) => void
 }
 
-export function CopyCriteriaModal({ open, projectId, onClose }: CopyCriteriaModalProps) {
+export function CopyCriteriaModal({ open, ...rest }: CopyCriteriaModalProps) {
   if (!open) return null
-  return <CopyCriteriaBody projectId={projectId} onClose={onClose} />
+  return <CopyCriteriaBody {...rest} />
 }
 
-function CopyCriteriaBody({ projectId, onClose }: Omit<CopyCriteriaModalProps, 'open'>) {
+function CopyCriteriaBody({ projectId, onClose, onCopied }: Omit<CopyCriteriaModalProps, 'open'>) {
   const projects = useApiQuery(() => api.listProjects(), [])
   const confirm = useConfirm()
   const { run, pending } = useRunAction()
@@ -28,7 +31,7 @@ function CopyCriteriaBody({ projectId, onClose }: Omit<CopyCriteriaModalProps, '
     const source = projects.data?.find((item) => String(item.project.id) === sourceId)
     const { confirmed } = await confirm({
       title: '평가기준 복사',
-      message: `'${source?.project.name ?? ''}'의 평가기준을 가져옵니다.\n이 사업의 평가항목, 평가등급, 집계 방식, 가격 산식이 모두 바뀌고, 입력해 둔 정량점수는 지워집니다.`,
+      message: `'${source?.project.name ?? ''}'의 평가기준을 가져옵니다.\n이 사업의 평가항목, 평가등급, 집계 방식, 가격 산식이 모두 바뀌고, 입력해 둔 정량점수와 직접 입력한 가격점수는 지워집니다.`,
       confirmLabel: '복사',
       tone: 'danger',
     })
@@ -36,7 +39,9 @@ function CopyCriteriaBody({ projectId, onClose }: Omit<CopyCriteriaModalProps, '
     const result = await run(() => api.copyCriteriaFrom(projectId, Number(sourceId)), {
       successMessage: '평가기준을 복사했습니다.',
     })
-    if (result.ok) onClose()
+    if (!result.ok) return
+    onClose()
+    onCopied(result.data)
   }
 
   return (
@@ -63,7 +68,7 @@ function CopyCriteriaBody({ projectId, onClose }: Omit<CopyCriteriaModalProps, '
           }
           return (
             <div className="stack">
-              <Field label="복사해 올 사업" required hint="평가항목, 평가등급, 집계 방식, 가격 산식을 그대로 가져옵니다.">
+              <Field label="복사해 올 사업" required hint="평가항목과 문항별 입력 방식, 평가등급과 등급별 점수, 집계 방식, 가격 산식을 그대로 가져옵니다.">
                 <Select
                   value={sourceId}
                   onChange={setSourceId}
@@ -75,7 +80,7 @@ function CopyCriteriaBody({ projectId, onClose }: Omit<CopyCriteriaModalProps, '
                 />
               </Field>
               <Notice tone="warning">
-                복사하면 이 사업에 지금 있는 평가기준이 모두 바뀝니다. 입력해 둔 정량점수도 지워집니다.
+                복사하면 이 사업에 지금 있는 평가기준이 모두 바뀝니다. 입력해 둔 정량점수와 직접 입력한 가격점수도 지워집니다.
               </Notice>
             </div>
           )

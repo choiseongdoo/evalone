@@ -13,9 +13,10 @@ import { analyze, collectReferences, walk } from './formula/analyze'
 import type { AnalyzeIssue, Scope } from './formula/analyze'
 import { CalcError, FormulaError } from './formula/ast'
 import type { Node } from './formula/ast'
-import { D, decToString, roundDecimal } from './formula/decimal'
+import { D, decToString, roundDecimal, settle } from './formula/decimal'
 import type { Dec } from './formula/decimal'
-import { evaluate } from './formula/evaluate'
+import { displayValue, divide, evaluate, exact } from './formula/evaluate'
+import type { Num } from './formula/evaluate'
 import { josa, withJosa } from './formula/josa'
 import { tokenize } from './formula/lexer'
 import {
@@ -540,18 +541,18 @@ function calculate(formula: PriceFormula, ctx: PriceContext): Row[] {
   const withoutPrice = ctx.bids.filter((bid) => !isAmount(bid.bidPrice))
 
   // 1. 유효 업체의 입찰가격으로 집계 변수를 구한다. 하나라도 비어 있으면 정하지 않는다.
-  const shared = new Map<string, Dec>()
-  shared.set(nameKey('배점'), maxScore)
-  shared.set(nameKey('유효업체수'), new D(ctx.bids.length))
-  if (isAmount(ctx.estimatedPrice)) shared.set(nameKey('추정가격'), new D(String(ctx.estimatedPrice)))
-  if (isAmount(ctx.budgetAmount)) shared.set(nameKey('사업예산'), new D(String(ctx.budgetAmount)))
+  const shared = new Map<string, Num>()
+  shared.set(nameKey('배점'), exact(maxScore))
+  shared.set(nameKey('유효업체수'), exact(new D(ctx.bids.length)))
+  if (isAmount(ctx.estimatedPrice)) shared.set(nameKey('추정가격'), exact(new D(String(ctx.estimatedPrice))))
+  if (isAmount(ctx.budgetAmount)) shared.set(nameKey('사업예산'), exact(new D(String(ctx.budgetAmount))))
   if (withoutPrice.length === 0 && ctx.bids.length > 0) {
     const prices = ctx.bids.map((bid) => new D(String(bid.bidPrice)))
     let total: Dec = new D(0)
     for (const price of prices) total = total.plus(price)
-    shared.set(nameKey('최저입찰가격'), D.min(...prices))
-    shared.set(nameKey('최고입찰가격'), D.max(...prices))
-    shared.set(nameKey('평균입찰가격'), total.div(prices.length))
+    shared.set(nameKey('최저입찰가격'), exact(D.min(...prices)))
+    shared.set(nameKey('최고입찰가격'), exact(D.max(...prices)))
+    shared.set(nameKey('평균입찰가격'), divide(exact(total), exact(new D(prices.length))))
   }
 
   const missingProjectValues: string[] = []
@@ -579,8 +580,8 @@ function calculate(formula: PriceFormula, ctx: PriceContext): Row[] {
       return fail(`${withJosa(joined, '이가')} 입력되지 않았습니다.`)
     }
 
-    const env = new Map<string, Dec>(shared)
-    env.set(nameKey('입찰가격'), new D(String(bid.bidPrice)))
+    const env = new Map<string, Num>(shared)
+    env.set(nameKey('입찰가격'), exact(new D(String(bid.bidPrice))))
 
     // 2. 보조 값을 위에서부터, 3. 구간을 위에서부터 검사해 처음 참인 구간의 수식을 계산한다.
     const definitionValues: { name: string; value: string }[] = []
@@ -596,7 +597,8 @@ function calculate(formula: PriceFormula, ctx: PriceContext): Row[] {
         const value = evaluate(definition.node, env)
         if (typeof value === 'boolean') throw new CalcError('INTERNAL', '보조 값이 숫자가 아닙니다.')
         env.set(definition.key, value)
-        definitionValues.push({ name: definition.name, value: decToString(value) })
+        // 적는 값만 정리한다. 다음 계산에는 정리하지 않은 값을 쓴다.
+        definitionValues.push({ name: definition.name, value: decToString(displayValue(value)) })
       })
 
       for (let i = 0; i < compiled.branches.length; i += 1) {
@@ -609,7 +611,7 @@ function calculate(formula: PriceFormula, ctx: PriceContext): Row[] {
         if (branch.expression === null) throw new CalcError('INTERNAL', '수식을 해석할 수 없습니다.')
         const value = evaluate(branch.expression, env)
         if (typeof value === 'boolean') throw new CalcError('INTERNAL', '수식의 결과가 숫자가 아닙니다.')
-        raw = value
+        raw = value.value
         branchIndex = i
         break
       }
@@ -628,13 +630,14 @@ function calculate(formula: PriceFormula, ctx: PriceContext): Row[] {
     for (const variable of VARIABLES) {
       if (!uses(variable.name)) continue
       const value = env.get(nameKey(variable.name))
-      if (value !== undefined) variables.push({ name: variable.name, value: decToString(value) })
+      if (value !== undefined) variables.push({ name: variable.name, value: decToString(value.value) })
     }
     const trace: PriceCalcTrace = {
       variables,
       definitions: definitionValues,
       branchIndex,
-      rawValue: decToString(raw),
+      // 자릿수를 맞출 때 실제로 쓴 값이다. 적힌 값으로 검산하면 roundedValue가 나와야 한다.
+      rawValue: decToString(settle(raw)),
       roundedValue: rounded.toNumber(),
       clamped: 'NONE',
     }

@@ -9,7 +9,7 @@ import { paths, useAuth, useProjectContext } from '../../app'
 import { api } from '../../api'
 ```
 
-스타일은 `src/styles`의 일반 CSS다(`main.tsx`에서 한 번 불러온다). 색·간격은 `tokens.css`의 CSS 변수(`var(--color-primary)`, `var(--space-4)` 등)를 쓰고 값을 직접 적지 않는다.
+스타일은 `src/styles`의 일반 CSS다(`main.tsx`에서 한 번 불러온다). 색·글자 크기·간격은 `tokens.css`의 CSS 변수(`var(--color-primary)`, `var(--space-4)` 등)를 쓰고 값을 직접 적지 않는다. **어떤 색과 부품을 언제 쓰는지는 저장소 루트의 `DESIGN.md`를 따른다.** 특히 `--color-brand`(UOU Green)와 `--color-brand-yellow`는 글자색으로 쓰지 않는다. 글자와 버튼에는 `--color-primary`를 쓴다.
 
 ## 1. 꼭 알아둘 것
 
@@ -19,7 +19,7 @@ import { api } from '../../api'
 - **vitest는 드라이브 문자가 대문자인 경로에서 실행한다.** 작업 디렉터리가 `c:\...`(소문자)이면 모든 테스트가 "Vitest failed to find the runner"로 실패한다. Bash는 `cd /c/RFPSource/evalone/frontend/src && cd ..` 뒤에, PowerShell은 `Set-Location C:\RFPSource\evalone\frontend` 뒤에 실행한다.
 - **입력 컴포넌트의 `onChange`는 이벤트가 아니라 값을 받는다.** `<TextInput value={v} onChange={setV} />`
 - **저장·삭제 뒤에 직접 다시 불러올 필요가 없다.** `useRunAction`/`useApiMutation`으로 실행한 동작이 성공하면 열려 있는 `useApiQuery`가 모두 다시 불러온다(사업 상세 머리글의 상태 배지 포함).
-- **평가위원 화면의 큰 글씨.** `/eval` 아래에서는 `<html data-scope="eval">`이 되어 글씨 18px, 입력란·버튼 48px로 바뀐다. 크기는 `rem`과 `var(--control-height)`로 적으면 자동으로 따라간다. 화면에서 px로 글자 크기를 고정하지 않는다.
+- **평가위원 화면의 큰 글씨.** `/eval` 아래에서는 `<html data-scope="eval">`이 되어 글씨 18px, 입력란·버튼 48px로 바뀐다. 크기는 `rem`과 `var(--control-height)`로, 작은 글씨는 `var(--font-size-sm)`(도움말), `var(--font-size-xs)`(배지)로 적으면 자동으로 따라간다. 작은 글씨 토큰과 `size="sm"` 버튼도 이 화면에서는 18px, 48px가 된다. 화면에서 px로 글자 크기를 고정하지 않는다.
 
 ## 2. src/ui 컴포넌트
 
@@ -37,15 +37,15 @@ import { api } from '../../api'
 | `Checkbox` | 체크박스 | `checked`, `onChange(checked)`, children(문구), `hint` |
 | `RadioGroup` | 하나 고르기 | `value: T \| null`, `onChange`, `options: { value, label, description? }[]`, `label`(Field 안이면 생략), `variant="button"`(등급 선택처럼 크게 누르는 모양), `direction` |
 | `Table` | 단순한 표 | `columns: { key, header, render(row), align?, width?, nowrap? }[]`, `rows`, `rowKey`, `caption`, `stickyFirstColumn`, `dense`, `empty`, `onRowClick`, `footer`(`<tr>`들) |
-| `TableScroll` | 직접 그린 표의 가로 스크롤 틀 | `stickyFirstColumn`, `label`. 안에 `<table className="ui-table">`. 칸 정렬은 `is-right`, `is-center`, `is-nowrap` 클래스 |
+| `TableScroll` | 직접 그린 표의 가로 스크롤 틀. 오른쪽에 가려진 열이 있으면 그림자가 생긴다 | `stickyFirstColumn`, `label`. 안에 `<table className="ui-table">`. 칸 정렬은 `is-right`, `is-center`, `is-nowrap` 클래스 |
 | `Badge` | 색 배지 | `tone`: `neutral`·`info`·`success`·`warning`·`danger` |
-| `StatusBadge` | 상태 코드 배지 | `kind`: `projectStatus`·`evaluationStatus`(`NOT_STARTED` 포함)·`changeRequestStatus`·`participationStatus`·`pledgeState`·`resultVersionStatus`·`negotiationStatus`, `value`. 글자만 필요하면 `statusLabel(kind, value)` |
+| `StatusBadge` | 상태 코드 배지 | `kind`: `projectStatus`·`evaluationStatus`(`NOT_STARTED` 포함)·`changeRequestStatus`·`participationStatus`·`pledgeState`·`resultVersionStatus`·`negotiationStatus`·`mailStatus`, `value`. 글자만 필요하면 `statusLabel(kind, value)` |
 | `Tabs` | 화면 안에서 바꾸는 탭 | `label`, `items: { key, label, disabled? }[]`, `value`, `onChange` |
 | `NavTabs` | 주소가 바뀌는 탭 | `label`, `items: { to, label, disabled?, disabledReason? }[]` |
-| `Modal` | 가운데 창 | `open`, `title`, `onClose`, `footer`, `size`: `sm`·`md`·`lg`·`xl`, `disableOverlayClose`. 처음 초점을 줄 요소에 `data-autofocus` |
+| `Modal` | 가운데 창 | `open`, `title`, `onClose`, `footer`, `size`: `sm`·`md`·`lg`·`xl`, `disableOverlayClose`. 처음 초점을 줄 요소에 `data-autofocus`. 초점이 어디에 있든 Esc로 닫히고, 겹쳐 열리면 맨 위의 창만 닫힌다 |
 | `useConfirm` | 확인 창(Promise) | 아래 3장 |
 | `useToast` | 알림 | `toast.success(msg)`, `toast.error(msg)`, `toast.info(msg)` |
-| `Notice` | 화면에 남는 안내문 | `tone`: `info`·`success`·`warning`·`danger`·`neutral`, `title`, `actions`. 잠긴 이유, 다음 할 일, 오류 |
+| `Notice` | 화면에 남는 안내문 | `tone`: `info`·`success`·`warning`·`danger`·`neutral`, `title`, `actions`. 잠긴 이유, 다음 할 일, 오류. 종류를 나타내는 기호(i, ✓, !, ✕)는 스타일이 붙이므로 문구에 따로 넣지 않는다 |
 | `EmptyState` | 자료 없음 | `title`, `description`, `action` |
 | `Spinner` | 불러오는 중 | `label`, `block`(가운데 한 줄) |
 | `QueryView` | 불러오기 상태 분기 | `query`(useApiQuery 결과), children `(data) => ...`. 불러오는 중·오류(다시 시도 버튼)를 대신 그린다 |
@@ -114,9 +114,21 @@ return <QueryView query={progress}>{(view) => <ProgressTable view={view} />}</Qu
 
 - 결과: `{ data, error, loading, reload }`. `data`는 불러오기 전 `undefined`. 다시 불러오는 동안에는 이전 값을 그대로 둔다.
 - `deps`가 바뀌면 화면을 비우고 새로 불러온다.
-- `api.onDataChanged`(다른 탭 포함)와 같은 탭의 저장 성공, `pollMs` 간격마다 조용히 다시 불러온다.
+- `api.onDataChanged`(다른 탭 포함)와 같은 탭의 저장 성공, `pollMs` 간격마다 조용히 다시 불러온다. 같은 탭에서 저장하기 전에 읽기 시작한 응답은 버린다.
 - `options`: `pollMs`, `enabled`(false면 불러오지 않음), `watch`(false면 변경 알림 무시).
 - `UNAUTHENTICATED` 오류가 나면 로그인 화면으로 보낸다.
+
+### `useUnsavedChanges(dirty)`
+
+```tsx
+const unsaved = useUnsavedChanges(form !== saved)
+if (!unsaved.release()) navigate(next) // 저장에 성공한 뒤 곧바로 다른 화면으로 옮길 때만
+```
+
+- `dirty`인 동안 탭·메뉴·뒤로가기에는 확인 창이, 새로고침·닫기에는 브라우저의 확인이 뜬다. 한 화면에서 여러 번 불러도 확인은 한 번이다.
+- 이동 확인이 떠 있는 사이에 저장이 끝나 `dirty`가 모두 풀리면 창을 닫고 가려던 화면으로 옮긴다. `release()`는 이렇게 옮겼으면 `true`를 돌려준다.
+- 창이나 구역을 닫는 버튼에서는 `await confirm(DISCARD_ON_CLOSE)`로 같은 문구를 쓴다.
+- 확인 창은 `src/app/router.tsx`의 라우터에서만 뜬다. `MemoryRouter`로 감싼 컴포넌트 테스트에서는 뜨지 않는다.
 
 ### `useRunAction()`
 
@@ -152,7 +164,7 @@ const submit = useApiMutation(() => api.submit(projectId), { successMessage: '�
 | `useProjectContext()` | 사업 상세 탭(A-03 ~ A-11) 전용. `{ summary: ProjectSummary, reload }`. `summary.project`가 사업이다 |
 | `paths` | 주소 만들기. `paths.admin.project(id, 'criteria')`, `paths.admin.projects`, `paths.eval.project(id, 'review')`, `paths.eval.vendor(id, pvId)`, `paths.eval.home` 등 |
 | `homePathFor(role)` | 역할의 첫 화면(`/admin`, `/eval`) |
-| `SYSTEM_NAME` | 화면 위쪽에 쓰는 시스템 이름 |
+| `SYSTEM_NAME` | 시스템 이름("울산대학교 제안서 평가시스템"). 화면에 이름을 직접 적지 않고 이 값을 쓴다 |
 
 화면 파일은 `default export`만 지키면 된다. 경로와 틀은 `src/app/AppRoutes.tsx`가 정한다.
 

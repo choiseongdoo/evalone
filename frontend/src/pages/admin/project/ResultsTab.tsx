@@ -24,12 +24,6 @@ export default function ResultsTab() {
   const { summary } = useProjectContext()
   const projectId = summary.project.id
   const results = useApiQuery(() => api.getResults(projectId), [projectId])
-  // 확정자·취소자의 이름을 보여주기 위해 관리자 목록을 읽는다.
-  const admins = useApiQuery(() => api.listUsers({ role: 'ADMIN' }), [])
-  const userName = useMemo(() => {
-    const names = new Map((admins.data ?? []).map((user) => [user.id, user.name]))
-    return (userId: Id | null) => (userId === null ? undefined : names.get(userId))
-  }, [admins.data])
 
   return (
     <QueryView query={results} loadingLabel="집계 결과를 불러오는 중입니다">
@@ -38,7 +32,6 @@ export default function ResultsTab() {
           view={view}
           activeEvaluatorCount={summary.evaluatorCount}
           submittedCount={summary.submittedCount}
-          userName={userName}
         />
       )}
     </QueryView>
@@ -49,14 +42,14 @@ function ResultsBody({
   view,
   activeEvaluatorCount,
   submittedCount,
-  userName,
 }: {
   view: ResultsView
   activeEvaluatorCount: number
   submittedCount: number
-  userName: (userId: Id | null) => string | undefined
 }) {
   const { project, aggregate, confirmed } = view
+  // 관리자 목록은 부서관리자가 볼 수 없으므로 확정자·취소자의 이름은 결과와 함께 받은 것을 쓴다.
+  const userName = (userId: Id | null) => (userId === null ? undefined : view.userNames[userId])
   const confirm = useConfirm()
   const { run, pending } = useRunAction()
   const [sheetId, setSheetId] = useState<Id | null>(null)

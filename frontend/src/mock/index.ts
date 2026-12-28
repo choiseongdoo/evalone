@@ -2,7 +2,7 @@
  * 브라우저 안에서 도는 API 구현(프로토타입 전용). src/api/contract.ts의 Api를 구현하며,
  * 3단계의 서버가 할 권한 검사와 업무 규칙 검사를 대신한다.
  *
- * - 자료: localStorage의 한 키(evalone:db:v1). 호출마다 다시 읽어 다른 탭의 변경을 본다.
+ * - 자료: localStorage의 한 키(evalone:db:v2). 호출마다 다시 읽어 다른 탭의 변경을 본다.
  * - 로그인 세션: sessionStorage. 탭마다 다른 사용자로 로그인할 수 있다.
  * - 제안서 파일 본문: IndexedDB(없으면 메모리).
  *

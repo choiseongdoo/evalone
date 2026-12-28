@@ -230,7 +230,7 @@ describe('재평가와 점수 변경', () => {
     await expectApiError(admin.approveChangeRequest(requested.request.id, ''), 'VALIDATION')
     const approved = await admin.approveChangeRequest(requested.request.id, '사유를 확인했습니다.')
     expect(approved.request).toMatchObject({ status: 'APPROVED', reviewComment: '사유를 확인했습니다.' })
-    expect(approved.reviewedByName).toBe('구매담당1')
+    expect(approved.reviewedByName).toBe('전체관리자1')
     await expectApiError(admin.approveChangeRequest(requested.request.id, '다시 승인'), 'CONFLICT')
 
     // 재평가 중: 해당 평가만 열리고, 관리자는 그 평가표를 볼 수 없으며, 집계에서 빠지고 확정할 수 없다.
@@ -290,14 +290,14 @@ describe('재평가와 점수 변경', () => {
     const index = (await admin1.getResults(PROJECT)).evaluationIndex.find((row) => row.projectEvaluatorId === 2 && row.projectVendorId === VENDOR_C)!
 
     const requested = await admin1.createChangeRequest(index.evaluationId, '위원이 전화로 정정을 요청함.')
-    expect(requested.requestedByName).toBe('구매담당1')
+    expect(requested.requestedByName).toBe('전체관리자1')
     const error = await expectApiError(admin1.approveChangeRequest(requested.request.id, '직접 승인'), 'FORBIDDEN')
     expect(error.message).toContain('다른 관리자')
     await expectApiError(admin1.rejectChangeRequest(requested.request.id, '직접 반려'), 'FORBIDDEN')
 
     const approved = await admin2.approveChangeRequest(requested.request.id, '확인함.')
     expect(approved.request.status).toBe('APPROVED')
-    expect(approved.reviewedByName).toBe('구매담당2')
+    expect(approved.reviewedByName).toBe('전체관리자2')
     expect((await (await browser.as('eval2')).getMyProject(PROJECT)).step).toBe('REEVALUATE')
   })
 
@@ -453,7 +453,7 @@ describe('결과 확정', () => {
     expect(confirmed.aggregate).toEqual(before.aggregate)
 
     const report = await admin.getReportData(PROJECT)
-    expect(report.confirmed?.confirmedByName).toBe('구매담당1')
+    expect(report.confirmed?.confirmedByName).toBe('전체관리자1')
     expect(report.aggregate).toEqual(before.aggregate)
     expect(report.evaluators).toHaveLength(7)
     expect(report.vendors.map((row) => row.bidPrice)).toEqual([470_000_000, 432_000_000, 398_000_000])
@@ -484,15 +484,15 @@ describe('서약 선행과 이해충돌', () => {
     await expectApiError(evaluator.submit(PROJECT), 'CONFLICT')
 
     // 성명이 계정과 다르면 제출되지 않는다.
-    await expectApiError(evaluator.signPledge(PROJECT, 'SECURITY', { signerName: '평가위원1' }), 'VALIDATION')
-    expect((await evaluator.signPledge(PROJECT, 'SECURITY', { signerName: '평가위원7' })).step).toBe('PLEDGE')
-    await expectApiError(evaluator.signPledge(PROJECT, 'SECURITY', { signerName: '평가위원7' }), 'CONFLICT')
+    await expectApiError(evaluator.signPledge(PROJECT, 'SECURITY', { templateId: 1, signerName: '평가위원1' }), 'VALIDATION')
+    expect((await evaluator.signPledge(PROJECT, 'SECURITY', { templateId: 1, signerName: '평가위원7' })).step).toBe('PLEDGE')
+    await expectApiError(evaluator.signPledge(PROJECT, 'SECURITY', { templateId: 1, signerName: '평가위원7' }), 'CONFLICT')
     // 한 가지만 내서는 평가할 수 없다.
     await expectApiError(save(), 'CONFLICT')
 
-    await expectApiError(evaluator.signPledge(PROJECT, 'CONFLICT', { signerName: '평가위원7' }), 'VALIDATION')
-    await expectApiError(evaluator.signPledge(PROJECT, 'CONFLICT', { signerName: '평가위원7', hasConflict: true, conflictDetail: ' ' }), 'VALIDATION')
-    const held = await evaluator.signPledge(PROJECT, 'CONFLICT', {
+    await expectApiError(evaluator.signPledge(PROJECT, 'CONFLICT', { templateId: 2, signerName: '평가위원7' }), 'VALIDATION')
+    await expectApiError(evaluator.signPledge(PROJECT, 'CONFLICT', { templateId: 2, signerName: '평가위원7', hasConflict: true, conflictDetail: ' ' }), 'VALIDATION')
+    const held = await evaluator.signPledge(PROJECT, 'CONFLICT', { templateId: 2,
       signerName: '평가위원7',
       hasConflict: true,
       conflictDetail: '2년 전 참가업체의 자문을 수행함.',
@@ -509,8 +509,8 @@ describe('서약 선행과 이해충돌', () => {
     const reset = await admin.resetPledges(row.projectEvaluator.id)
     expect(reset).toMatchObject({ pledgeState: 'NONE', pledges: [] })
     expect((await evaluator.getMyProject(PROJECT)).step).toBe('PLEDGE')
-    await evaluator.signPledge(PROJECT, 'SECURITY', { signerName: '평가위원7' })
-    const ready = await evaluator.signPledge(PROJECT, 'CONFLICT', { signerName: '평가위원7', hasConflict: false })
+    await evaluator.signPledge(PROJECT, 'SECURITY', { templateId: 1, signerName: '평가위원7' })
+    const ready = await evaluator.signPledge(PROJECT, 'CONFLICT', { templateId: 2, signerName: '평가위원7', hasConflict: false })
     expect(ready.step).toBe('EVALUATE')
     expect(ready.vendors[0].proposals).toHaveLength(1)
     await expect(save()).resolves.toMatchObject({ step: 'EVALUATE' })
@@ -552,9 +552,9 @@ describe('평가 개시 후 평가기준 잠금', () => {
     const bundle = await admin.getCriteria(PROJECT)
     const before = JSON.stringify([browser.db().criteria, browser.db().gradeLevels])
 
-    const error = await expectApiError(admin.saveCriteria(PROJECT, [{ evalType: 'QUAL', name: '새 항목', description: null, maxScore: 100 }]), 'CONFLICT')
+    const error = await expectApiError(admin.saveCriteria(PROJECT, [{ evalType: 'QUAL', name: '새 항목', description: null, maxScore: 100, scoringMethod: 'GRADE' }]), 'CONFLICT')
     expect(error.message).toContain('평가가 시작되어 평가기준을 바꿀 수 없습니다')
-    await expectApiError(admin.saveGradeLevels(PROJECT, [{ label: '상', ratio: 100 }, { label: '하', ratio: 50 }]), 'CONFLICT')
+    await expectApiError(admin.saveGradeLevels(PROJECT, { mode: 'RATIO', levels: [{ label: '상', ratio: 100 }, { label: '하', ratio: 50 }], scores: [] }), 'CONFLICT')
     const { priceFormula: _formula, ...settings } = bundle.project
     await expectApiError(admin.saveSettings(PROJECT, { ...settings, trimMode: 'NONE' }), 'CONFLICT')
     await expectApiError(admin.copyCriteriaFrom(PROJECT, 99), 'CONFLICT')
@@ -574,13 +574,20 @@ describe('평가 개시 후 평가기준 잠금', () => {
     const { project } = await admin.getProject(PROJECT)
 
     await expectApiError(admin.updateProject(PROJECT, { ...project, name: '다른 사업명' }), 'CONFLICT')
-    await expectApiError(admin.updateProject(PROJECT, { ...project, estimatedPrice: 0 }), 'VALIDATION')
-    const updated = await admin.updateProject(PROJECT, { ...project, estimatedPrice: 480_000_000, evalPlace: '본관 5층 회의실' })
+    await expectApiError(admin.updateProject(PROJECT, { ...project, departmentId: 1 }), 'CONFLICT')
+    await expectApiError(admin.updateProject(PROJECT, { ...project, estimatedPrice: 0 }, '정정'), 'VALIDATION')
+    // 일시와 장소만 바꾸면 사유가 필요 없고, 금액을 바꾸려면 사유를 적어야 한다.
+    await admin.updateProject(PROJECT, { ...project, evalPlace: '본관 4층 회의실' })
+    for (const amounts of [{ estimatedPrice: 480_000_000 }, { budgetAmount: 600_000_000 }]) {
+      const error = await expectApiError(admin.updateProject(PROJECT, { ...project, ...amounts }, '  '), 'VALIDATION')
+      expect(error.message).toContain('변경 사유')
+    }
+    const updated = await admin.updateProject(PROJECT, { ...project, estimatedPrice: 480_000_000, evalPlace: '본관 5층 회의실' }, '추정가격 산정 오류를 바로잡음.')
     expect(updated).toMatchObject({ estimatedPrice: 480_000_000, evalPlace: '본관 5층 회의실', name: project.name })
 
     const [log] = await admin.listAuditLogs({ action: 'PROJECT_UPDATE' })
     expect(log.before).toMatchObject({ estimatedPrice: 500_000_000 })
-    expect(log.after).toMatchObject({ estimatedPrice: 480_000_000 })
+    expect(log.after).toMatchObject({ estimatedPrice: 480_000_000, reason: '추정가격 산정 오류를 바로잡음.' })
   })
 
   it('준비 상태에서는 평가기준을 고칠 수 있고, 입력된 평가가 없으면 개시를 취소할 수 있다', async () => {
@@ -599,7 +606,15 @@ describe('평가 개시 후 평가기준 잠금', () => {
         name: top.name,
         description: top.description,
         maxScore: top.maxScore,
-        children: children.map((row) => ({ id: row.id, evalType: row.evalType, name: row.name, description: row.description, maxScore: row.maxScore })),
+        scoringMethod: top.scoringMethod,
+        children: children.map((row) => ({
+          id: row.id,
+          evalType: row.evalType,
+          name: row.name,
+          description: row.description,
+          maxScore: row.maxScore,
+          scoringMethod: row.scoringMethod,
+        })),
       }
     })
     const resaved = await admin.saveCriteria(PROJECT, items)
@@ -616,13 +631,13 @@ describe('평가 개시 후 평가기준 잠금', () => {
 
     // 세부항목의 유형이 평가부문과 다르거나 가격 항목이 2개면 저장되지 않는다.
     await expectApiError(
-      admin.saveCriteria(PROJECT, [{ evalType: 'QUAL', name: '부문', description: null, maxScore: null, children: [{ evalType: 'QUANT', name: '세부', description: null, maxScore: 10 }] }]),
+      admin.saveCriteria(PROJECT, [{ evalType: 'QUAL', name: '부문', description: null, maxScore: null, scoringMethod: null, children: [{ evalType: 'QUANT', name: '세부', description: null, maxScore: 10, scoringMethod: null }] }]),
       'VALIDATION',
     )
     await expectApiError(
       admin.saveCriteria(PROJECT, [
-        { evalType: 'PRICE', name: '가격1', description: null, maxScore: 10 },
-        { evalType: 'PRICE', name: '가격2', description: null, maxScore: 10 },
+        { evalType: 'PRICE', name: '가격1', description: null, maxScore: 10, scoringMethod: null },
+        { evalType: 'PRICE', name: '가격2', description: null, maxScore: 10, scoringMethod: null },
       ]),
       'VALIDATION',
     )
@@ -645,7 +660,7 @@ describe('평가 개시 후 평가기준 잠금', () => {
     const created = await admin.createProject({
       code: '2027-002',
       name: '새 사업',
-      department: null,
+      departmentId: 1,
       description: null,
       budgetAmount: null,
       estimatedPrice: null,
@@ -656,7 +671,7 @@ describe('평가 개시 후 평가기준 잠금', () => {
     await expectApiError(admin.createProject({ ...created, code: '2027-001' }), 'VALIDATION')
 
     let checks = await admin.checkOpen(created.id)
-    expect(checks.filter((item) => !item.ok).map((item) => item.key)).toEqual(['criteria-total', 'qual-criteria', 'grade-levels', 'vendors', 'evaluators'])
+    expect(checks.filter((item) => !item.ok).map((item) => item.key)).toEqual(['criteria-total', 'qual-criteria', 'vendors', 'evaluators'])
 
     // 샘플 사업의 평가기준을 복사해 오면 가격 산식도 따라오고, 추정가격이 없어서 걸린다.
     const copied = await admin.copyCriteriaFrom(created.id, PROJECT)
@@ -703,7 +718,7 @@ describe('가격 산식 변경', () => {
       projectId: PROJECT,
       reason: '대학 규정이 최저가 비율 방식임을 확인함.',
       changedBy: 1,
-      changedByName: '구매담당1',
+      changedByName: '전체관리자1',
       before: { name: '기준가격 80% 구간' },
       after: { name: '최저가 비율(수정)' },
     })
@@ -716,7 +731,7 @@ describe('가격 산식 변경', () => {
     expect((await admin.getBaseScores(PROJECT)).vendors.map((row) => row.priceScore)).toEqual([16.94, 18.43, 20])
 
     const [log] = await admin.listAuditLogs({ action: 'PRICE_FORMULA_UPDATE' })
-    expect(log).toMatchObject({ actorName: '구매담당1', projectId: PROJECT })
+    expect(log).toMatchObject({ actorName: '전체관리자1', projectId: PROJECT })
     expect(log.after).toMatchObject({ reason: '대학 규정이 최저가 비율 방식임을 확인함.' })
     // 보고서에도 변경 기록이 실린다.
     expect((await admin.getReportData(PROJECT)).priceFormulaChanges).toHaveLength(1)

@@ -28,7 +28,7 @@ export function OpenProjectCard({ summary }: { summary: ProjectSummary }) {
           {project.name}
         </Link>
       }
-      description={`사업번호 ${project.code} · 평가 일시 ${formatDateTime(project.evalAt, '미정')}`}
+      description={`사업번호 ${project.code} · ${summary.departmentName} · 평가 일시 ${formatDateTime(project.evalAt, '미정')}`}
       actions={<StatusBadge kind="projectStatus" value={project.status} />}
       footer={
         <div className="row">

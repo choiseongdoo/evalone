@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { BUILTIN_PRICE_FORMULAS, emptyPriceFormula } from './priceFormula'
-import { aggregate, criteriaTotals, gradeToScore, leafCriteria, roundScore } from './scoring'
+import { aggregate, criteriaTotals, gradeScoreOf, gradeToScore, leafCriteria, manualPriceScoreOf, roundScore, sumScores } from './scoring'
 import type { AggregateInput, SubmittedSheet } from './scoring'
 import type { Criterion, EvalType, PriceFormula, ProjectSettings } from './types'
 
@@ -12,7 +12,8 @@ function criterion(
   maxScore: number | null,
   sortOrder: number,
 ): Criterion {
-  return { id, projectId: 1, parentId, evalType, name, description: null, maxScore, sortOrder }
+  const scoringMethod = evalType === 'QUAL' && maxScore !== null ? 'DIRECT' : null
+  return { id, projectId: 1, parentId, evalType, name, description: null, maxScore, sortOrder, scoringMethod, gradeScores: null }
 }
 
 /** 정성 70(30 + 20 + 20), 정량 10, 가격 20 = 100점 */
@@ -37,7 +38,7 @@ const MANUAL: PriceFormula = { ...emptyPriceFormula('MANUAL'), description: '시
 function settings(extra: Partial<ProjectSettings> = {}): ProjectSettings {
   return {
     totalScore: 100,
-    scoringMethod: 'DIRECT',
+    gradeInputMode: 'RATIO',
     commentRequired: true,
     trimMode: 'NONE',
     decimalPlaces: 2,
@@ -755,5 +756,95 @@ describe('협상적격과 협상순위', () => {
     expect(result.vendors.map((v) => v.rank)).toEqual([1, 1, 3])
     expect(result.vendors.map((v) => v.negotiationRank)).toEqual([1, 1, 3])
     expect(result.vendors.map((v) => v.tied)).toEqual([true, true, false])
+  })
+})
+
+describe('gradeScoreOf', () => {
+  const item = { maxScore: 30, gradeScores: [{ gradeLevelId: 1, score: 28.5 }, { gradeLevelId: 2, score: 0 }] }
+
+  it('비율 방식이면 배점 × 비율, 점수 방식이면 문항에 적은 점수다', () => {
+    expect(gradeScoreOf(item, { id: 1, ratio: 90 }, 'RATIO')).toBe(27)
+    expect(gradeScoreOf(item, { id: 1, ratio: 90 }, 'SCORE')).toBe(28.5)
+    // 0점은 "정하지 않음"이 아니다.
+    expect(gradeScoreOf(item, { id: 2, ratio: 90 }, 'SCORE')).toBe(0)
+  })
+
+  it('정해지지 않은 점수는 null이다. 비율로 대신 계산하지 않는다', () => {
+    expect(gradeScoreOf(item, { id: 3, ratio: 90 }, 'SCORE')).toBeNull()
+    expect(gradeScoreOf({ maxScore: 30, gradeScores: null }, { id: 1, ratio: 90 }, 'SCORE')).toBeNull()
+    expect(gradeScoreOf({ maxScore: null, gradeScores: null }, { id: 1, ratio: 90 }, 'RATIO')).toBeNull()
+  })
+})
+
+describe('항목 기준 제외의 정밀도', () => {
+  /** 10점 항목 6개와 그 밖의 항목. 위원 5명이 모든 10점 항목에 grades의 점수를 준다. */
+  function qualOf(grades: number[], extra: Partial<ProjectSettings>, others: { max: number; score: number }[] = []) {
+    const tens = Array.from({ length: 6 }, (_, i) => criterion(i + 1, null, 'QUAL', `항목${i + 1}`, 10, i + 1))
+    const rest = others.map((row, i) => criterion(i + 7, null, 'QUAL', `항목${i + 7}`, row.max, i + 7))
+    const sheets = grades.map((grade, i) =>
+      sheet(i + 1, 1, Object.fromEntries([...tens.map((row) => [row.id, grade]), ...rest.map((row, j) => [row.id, others[j].score])])),
+    )
+    const result = aggregate(
+      input({ settings: settings({ trimMode: 'CRITERION', ...extra }), criteria: [...tens, ...rest], vendors: [vendor(1, '가업체')], sheets }),
+    )
+    return result.vendors[0]
+  }
+
+  it('나누어떨어지지 않는 항목 평균이 모여 정수가 되면 끝자리가 어긋나지 않는다', () => {
+    // 항목마다 10과 8을 하나씩 빼면 9, 8, 8 → 25/3. 여섯 항목이면 정확히 50.
+    for (const decimalPlaces of [0, 2, 4]) {
+      for (const roundingMode of ['FLOOR', 'ROUND', 'CEIL'] as const) {
+        expect(qualOf([10, 9, 8, 8, 8], { decimalPlaces, roundingMode }).qualScore).toBe(50)
+      }
+    }
+    // 26/3 × 6 = 52
+    expect(qualOf([10, 9, 9, 8, 8], { roundingMode: 'CEIL' }).qualScore).toBe(52)
+    expect(qualOf([10, 9, 8, 8, 8], {}).criterionAverages[0].average).toBeCloseTo(25 / 3, 12)
+  })
+
+  it('반올림 경계와 협상적격 기준에서도 참값으로 판단한다', () => {
+    // 50 + 4.5 = 54.5 → 55, 50 + 2.125 = 52.125 → 52.13
+    expect(qualOf([10, 9, 8, 8, 8], { decimalPlaces: 0 }, [{ max: 5, score: 4.5 }]).qualScore).toBe(55)
+    expect(qualOf([10, 9, 8, 8, 8], {}, [{ max: 2.5, score: 2.125 }]).qualScore).toBe(52.13)
+    // 기술 배점 80점의 62.5% = 50점
+    const boundary = qualOf([10, 9, 8, 8, 8], { roundingMode: 'FLOOR', negotiationThresholdRate: 62.5 }, [{ max: 10, score: 0 }, { max: 10, score: 0 }])
+    expect(boundary).toMatchObject({ qualScore: 50, isNegotiationEligible: true })
+  })
+})
+
+describe('직접 입력한 가격점수의 범위', () => {
+  const CRITERIA_PRICE = [criterion(2, null, 'QUAL', '종합 평가', 80, 1), criterion(4, null, 'PRICE', '입찰가격', 20, 2)]
+  const run = (score: number | null, extra: Partial<ProjectSettings> = {}) =>
+    aggregate(
+      input({
+        settings: settings({ priceFormula: MANUAL, ...extra }),
+        criteria: CRITERIA_PRICE,
+        vendors: [vendor(1, '가업체', { manualPriceScore: score })],
+        sheets: [sheet(1, 1, { 2: 70 })],
+      }),
+    ).vendors[0]
+
+  it('0점 이상 배점 이하만 점수로 쓰고, 벗어나면 이유와 함께 계산 불가로 둔다', () => {
+    expect(run(20)).toMatchObject({ priceScore: 20, priceError: null, totalScore: 90, rank: 1 })
+    expect(run(0)).toMatchObject({ priceScore: 0, priceError: null, totalScore: 70 })
+    for (const score of [20.01, 25, -1]) {
+      const row = run(score)
+      expect(row).toMatchObject({ priceScore: null, totalScore: null, rank: null })
+      expect(row.priceError).toContain('범위를 벗어납니다')
+    }
+    expect(run(null).priceError).toContain('입력되지 않았습니다')
+  })
+
+  it('자릿수를 맞춘 값이 배점을 넘어도 계산 불가다', () => {
+    expect(manualPriceScoreOf(19.6, 19.7, { decimalPlaces: 0, roundingMode: 'CEIL' }).score).toBeNull()
+    expect(manualPriceScoreOf(19.6, 20, { decimalPlaces: 0, roundingMode: 'CEIL' })).toEqual({ score: 20, error: null })
+  })
+})
+
+describe('sumScores', () => {
+  it('부동소수 오차 없이 더한다', () => {
+    expect(sumScores([0.1, 0.2])).toBe(0.3)
+    expect(sumScores([4.35, 2.675, 0.0000001])).toBe(7.0250001)
+    expect(sumScores([])).toBe(0)
   })
 })

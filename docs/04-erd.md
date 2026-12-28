@@ -14,22 +14,27 @@ SQLite 기준의 테이블 설계다. 상태 값과 집계 규칙의 의미는 [
 | 금액 | `INTEGER`, 원 단위 |
 | 점수 | `REAL`. 집계는 십진 연산으로 한다([2.4 소수점 처리](02-process.md#소수점-처리)). |
 | 선택값 | `TEXT`에 `CHECK (컬럼 IN (...))`를 건다. |
-| 삭제 | 사용자와 업체는 지우지 않고 정지한다. 평가가 시작된 사업의 하위 데이터는 지우지 않는다. |
+| 삭제 | 사용자는 지우지 않고 정지하고, 부서는 지우지 않고 사용을 중지한다. 업체는 지우지 않는다. 평가가 시작된 사업과 그 하위 데이터는 지우지 않는다. 개시를 취소할 때 내용이 빈 평가표를 지우는 것만 예외다. |
 
 ## 4.2 ERD
 
 ```mermaid
 erDiagram
+    departments |o--o{ users : "소속·관리 부서"
+    departments ||--o{ projects : "발주부서"
     users ||--o{ project_evaluators : "배정된다"
     projects ||--o{ project_evaluators : "위원을 둔다"
     projects ||--o{ criteria : "평가항목"
     criteria ||--o{ criteria : "하위 항목"
     projects ||--o{ grade_levels : "평가등급"
+    criteria ||--o{ criterion_grade_scores : "등급별 점수"
+    grade_levels ||--o{ criterion_grade_scores : "대상 등급"
     projects ||--o{ project_vendors : "참가업체"
     vendors ||--o{ project_vendors : "참가한다"
     project_vendors ||--o{ proposals : "제안서"
     pledge_templates ||--o{ pledges : "양식"
     project_evaluators ||--o{ pledges : "서약한다"
+    project_evaluators ||--o{ evaluator_mails : "안내 메일"
     project_evaluators ||--o{ evaluations : "평가한다"
     project_vendors ||--o{ evaluations : "평가받는다"
     evaluations ||--o{ scores : "항목 점수"
@@ -45,12 +50,18 @@ erDiagram
     project_vendors ||--o{ result_items : "결과 대상"
     users ||--o{ audit_logs : "행위 기록"
 
+    departments {
+        INTEGER id PK
+        TEXT name UK
+        INTEGER is_active
+    }
     users {
         INTEGER id PK
         TEXT login_id UK
         TEXT name
         TEXT role
         TEXT evaluator_type
+        INTEGER department_id FK
         TEXT auth_provider
         TEXT external_id
     }
@@ -63,8 +74,9 @@ erDiagram
         INTEGER id PK
         TEXT code UK
         TEXT name
+        INTEGER department_id FK
         TEXT status
-        TEXT scoring_method
+        TEXT grade_input_mode
         TEXT trim_mode
         TEXT price_formula_json
     }
@@ -87,12 +99,19 @@ erDiagram
         TEXT eval_type
         TEXT name
         REAL max_score
+        TEXT scoring_method
     }
     grade_levels {
         INTEGER id PK
         INTEGER project_id FK
         TEXT label
         REAL ratio
+    }
+    criterion_grade_scores {
+        INTEGER id PK
+        INTEGER criterion_id FK
+        INTEGER grade_level_id FK
+        REAL score
     }
     project_vendors {
         INTEGER id PK
@@ -115,6 +134,15 @@ erDiagram
         INTEGER user_id FK
         TEXT status
         TEXT submitted_at
+        TEXT last_seen_at
+    }
+    evaluator_mails {
+        INTEGER id PK
+        INTEGER project_id FK
+        INTEGER project_evaluator_id FK
+        TEXT to_email
+        TEXT status
+        TEXT sent_at
     }
     pledge_templates {
         INTEGER id PK
@@ -154,6 +182,7 @@ erDiagram
         INTEGER requested_by FK
         INTEGER reviewed_by FK
         TEXT status
+        TEXT reopen_snapshot
     }
     score_changes {
         INTEGER id PK
@@ -167,6 +196,9 @@ erDiagram
         INTEGER project_id FK
         INTEGER version_no
         TEXT status
+        TEXT settings_snapshot
+        TEXT summary_snapshot
+        TEXT roster_snapshot
     }
     result_items {
         INTEGER id PK
@@ -190,7 +222,19 @@ erDiagram
 
 표에서 "필수"는 `NOT NULL`을 뜻한다. `created_at`, `updated_at`은 모든 테이블에 공통이라 표에서 생략한 경우가 있다.
 
-### 사용자와 업체
+### 부서, 사용자, 업체
+
+#### departments — 부서
+
+사업의 발주부서이자 부서관리자의 접근 범위를 정하는 기준이다. 전체관리자가 A-19에서 관리한다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | INTEGER | PK | |
+| name | TEXT | 필수, UNIQUE | 부서명 |
+| is_active | INTEGER | 필수, 기본 1 | 0이면 새 사업과 새 계정에 고를 수 없다. 이미 등록된 사업과 계정은 그대로다. |
+| created_at | TEXT | 필수 | |
+| updated_at | TEXT | 필수 | |
 
 #### users — 사용자 계정
 
@@ -202,12 +246,13 @@ erDiagram
 | login_id | TEXT | 필수, UNIQUE | 로그인 아이디 |
 | password_hash | TEXT | | argon2id 해시. SSO 계정은 NULL |
 | name | TEXT | 필수 | 성명 |
-| role | TEXT | 필수, `ADMIN` / `EVALUATOR` | 역할 |
+| role | TEXT | 필수, `ADMIN` / `DEPT_ADMIN` / `EVALUATOR` | 전체관리자 / 부서관리자 / 평가위원 |
 | evaluator_type | TEXT | `INTERNAL` / `EXTERNAL` | 내부·외부 구분. 평가위원만 값이 있다. |
-| affiliation | TEXT | | 소속 |
+| department_id | INTEGER | FK departments. `DEPT_ADMIN`이면 필수, `ADMIN`이면 NULL | 부서관리자는 소속 부서. 평가위원은 이 위원을 관리하는 부서이며, NULL이면 모든 부서가 쓰는 공용 위원. 부서가 있는 위원은 그 부서의 사업에만 배정된다([4.4](#44-db에서-강제하는-규칙)) |
+| affiliation | TEXT | | 소속(표시용 글자). 권한에는 쓰지 않는다. |
 | position | TEXT | | 직위 |
 | phone | TEXT | | 연락처 |
-| email | TEXT | | 이메일 |
+| email | TEXT | | 이메일. 안내 메일을 받을 주소이며, 비어 있으면 보낼 수 없다. |
 | auth_provider | TEXT | 필수, `LOCAL` / `SSO`, 기본 `LOCAL` | 인증 방식 |
 | external_id | TEXT | (auth_provider, external_id) UNIQUE | UWIN 사번 등 외부 시스템의 식별자. 연계 전에는 NULL |
 | must_change_password | INTEGER | 필수, 기본 1 | 다음 로그인 때 비밀번호 변경 강제 |
@@ -237,7 +282,7 @@ erDiagram
 | id | INTEGER | PK | |
 | code | TEXT | 필수, UNIQUE | 사업번호 |
 | name | TEXT | 필수 | 사업명 |
-| department | TEXT | | 발주부서 |
+| department_id | INTEGER | 필수, FK departments | 발주부서. 부서관리자의 접근 범위를 정한다. 준비 상태에서 전체관리자만 바꿀 수 있다. |
 | description | TEXT | | 사업 개요 |
 | budget_amount | INTEGER | | 사업예산(원) |
 | estimated_price | INTEGER | | 추정가격(원). 가격 산식에 쓴다. |
@@ -245,7 +290,7 @@ erDiagram
 | eval_place | TEXT | | 평가 장소 |
 | status | TEXT | 필수, `DRAFT` / `OPEN` / `CONFIRMED`, 기본 `DRAFT` | 사업 상태 |
 | total_score | REAL | 필수, 기본 100 | 사업 총점. 최하위 항목 배점 합계와 같아야 개시된다. |
-| scoring_method | TEXT | 필수, `GRADE` / `DIRECT` | 정성평가 입력 방식 |
+| grade_input_mode | TEXT | 필수, `RATIO` / `SCORE`, 기본 `RATIO` | 평가등급의 점수를 정하는 방법. 배점 대비 비율 / 문항별 점수 |
 | comment_required | INTEGER | 필수, 기본 1 | 업체별 종합의견 필수 여부 |
 | trim_mode | TEXT | 필수, `NONE` / `TOTAL` / `CRITERION` | 최고·최저점 제외 방식 |
 | decimal_places | INTEGER | 필수, 0~4, 기본 2 | 소수점 자릿수 |
@@ -269,6 +314,7 @@ erDiagram
 | name | TEXT | 필수 | 항목명 |
 | description | TEXT | | 평가 착안사항 |
 | max_score | REAL | 0 초과 | 배점. 하위 항목이 있으면 NULL(하위 합계로 계산) |
+| scoring_method | TEXT | `GRADE` / `DIRECT`. `QUAL`이 아니면 NULL | 정성 최하위 문항의 입력 방식(등급 선택 / 점수 직접 입력). 하위 항목이 있는 부문은 NULL |
 | sort_order | INTEGER | 필수 | 표시 순서 |
 
 - 한 사업에 `PRICE` 최하위 항목은 1개 이하다.
@@ -276,15 +322,29 @@ erDiagram
 
 #### grade_levels — 평가등급
 
-`scoring_method = 'GRADE'`인 사업에서 쓴다.
+`criteria.scoring_method = 'GRADE'`인 문항에서 고르는 등급이다. 이름과 순서는 사업 전체에 하나다.
 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
 | id | INTEGER | PK | |
 | project_id | INTEGER | 필수, FK projects | |
 | label | TEXT | 필수, (project_id, label) UNIQUE | 등급명. 예: 수, 우, 미, 양, 가 |
-| ratio | REAL | 필수, 0~100 | 배점 대비 비율(%) |
+| ratio | REAL | 필수, 0~100 | 배점 대비 비율(%). 앞 등급보다 높을 수 없다(같은 값은 된다). `grade_input_mode = 'SCORE'`면 계산에 쓰지 않고 순서도 보지 않는다. |
 | sort_order | INTEGER | 필수 | 표시 순서(높은 등급부터) |
+
+#### criterion_grade_scores — 문항별 등급 점수
+
+`projects.grade_input_mode = 'SCORE'`인 사업에서 `scoring_method = 'GRADE'`인 문항만 행이 있다. 코드에서는 `Criterion.gradeScores` 배열로 다룬다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | INTEGER | PK | |
+| criterion_id | INTEGER | 필수, FK criteria | `QUAL` 최하위 항목 |
+| grade_level_id | INTEGER | 필수, FK grade_levels, (criterion_id, grade_level_id) UNIQUE | |
+| score | REAL | 필수, 0 이상 배점 이하 | 이 문항에서 이 등급의 점수. 소수 둘째 자리까지이며 앞 등급보다 높을 수 없다. |
+
+- 문항마다 모든 등급의 행이 있거나 하나도 없다. 하나도 없으면(`gradeScores`가 `null`) 아직 정하지 않은 것이며 개시할 수 없다.
+- `RATIO`로 되돌리면 행을 지운다.
 
 #### price_formula_templates — 가격 산식 보관함
 
@@ -357,10 +417,11 @@ erDiagram
 |---|---|---|---|
 | id | INTEGER | PK | |
 | project_id | INTEGER | 필수, FK projects | |
-| user_id | INTEGER | 필수, FK users, (project_id, user_id) UNIQUE | `role = 'EVALUATOR'`인 사용자 |
+| user_id | INTEGER | 필수, FK users, (project_id, user_id) UNIQUE | `role = 'EVALUATOR'`인 사용자. 공용 위원이거나 사업의 발주부서 소속 위원 |
 | status | TEXT | 필수, `ACTIVE` / `EXCLUDED`, 기본 `ACTIVE` | 제외 여부 |
 | exclude_reason | TEXT | | 제외 사유. `EXCLUDED`면 필수 |
 | submitted_at | TEXT | | 처음 최종제출한 시각 |
+| last_seen_at | TEXT | | 이 사업의 평가 화면에 마지막으로 접속한 시각. 진행현황(A-08)의 "최근 접속"에 쓴다. 계정 전체의 마지막 로그인은 `users.last_login_at`이다. |
 | assigned_by | INTEGER | 필수, FK users | 배정한 관리자 |
 | assigned_at | TEXT | 필수 | |
 
@@ -391,9 +452,28 @@ erDiagram
 | conflict_detail | TEXT | | 해당 있음일 때 내용 |
 | signed_at | TEXT | 필수 | 제출 시각 |
 | ip_address | TEXT | | 제출한 곳의 IP |
-| voided_at | TEXT | | 관리자가 서약을 초기화한 시각. NULL이면 유효 |
+| voided_at | TEXT | | 관리자가 서약을 초기화한 시각. NULL이면 유효. 평가 개시를 취소하면 이해충돌 확인서도 이 값으로 무효가 된다. |
 
 위원 한 명에 종류별로 유효한 서약은 1건이다: `UNIQUE (project_evaluator_id, pledge_type) WHERE voided_at IS NULL`.
+
+#### evaluator_mails — 평가위원 안내 메일 기록
+
+평가위원에게 보낸 안내 메일 한 통이 한 행이다. 발송은 선택 기능이며 개시·확정 조건이 아니다. 규칙은 [업무 프로세스 2.2 마](02-process.md#마-평가위원-안내-메일-선택-기능)에 있다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | INTEGER | PK | |
+| project_id | INTEGER | 필수, FK projects | |
+| project_evaluator_id | INTEGER | 필수, FK project_evaluators | 받은 위원 |
+| to_email | TEXT | 필수 | 발송 시점의 주소 |
+| subject | TEXT | 필수 | 치환 자리를 채운 제목 |
+| body | TEXT | 필수 | 치환 자리를 채운 본문 |
+| status | TEXT | 필수, `SIMULATED` / `SENT` / `FAILED` | 시연(발송 안 함) / 발송 / 실패 |
+| error_message | TEXT | | 실패 사유. `FAILED`면 필수 |
+| sent_by | INTEGER | 필수, FK users | 보낸 관리자 |
+| sent_at | TEXT | 필수 | |
+
+추가만 가능하다. 메일 서버의 응답을 받은 뒤에 결과까지 담아 한 번에 추가하고, 재발송은 새 행을 추가한다. `SIMULATED`는 프로토타입에서만 쓴다.
 
 ### 평가와 점수
 
@@ -419,8 +499,8 @@ erDiagram
 | id | INTEGER | PK | |
 | evaluation_id | INTEGER | 필수, FK evaluations | |
 | criterion_id | INTEGER | 필수, FK criteria, (evaluation_id, criterion_id) UNIQUE | `QUAL` 최하위 항목 |
-| grade_level_id | INTEGER | FK grade_levels | 고른 등급. 직접 입력 방식이면 NULL |
-| score | REAL | 필수, 0 이상 배점 이하 | 항목 점수. 등급 방식이면 배점 × 비율로 서버가 계산해 넣는다. |
+| grade_level_id | INTEGER | FK grade_levels | 고른 등급. 문항의 입력 방식이 `DIRECT`면 NULL |
+| score | REAL | 필수, 0 이상 배점 이하 | 항목 점수. 문항의 입력 방식이 `GRADE`면 서버가 정해 넣는다. `RATIO`면 배점 × 비율, `SCORE`면 `criterion_grade_scores`의 점수 |
 | comment | TEXT | | 항목별 의견 |
 | updated_at | TEXT | 필수 | |
 
@@ -434,7 +514,7 @@ erDiagram
 | id | INTEGER | PK | |
 | project_vendor_id | INTEGER | 필수, FK project_vendors | |
 | criterion_id | INTEGER | 필수, FK criteria, (project_vendor_id, criterion_id) UNIQUE | `QUANT` 최하위 항목 |
-| score | REAL | 필수, 0 이상 배점 이하 | |
+| score | REAL | 필수, 0 이상 배점 이하 | 사업의 `decimal_places` 자리까지만 받고, 입력한 값 그대로 집계에 쓴다(자릿수 처리 없음). 이 값보다 짧게 `decimal_places`를 줄일 수 없다. 점수를 지우면 행을 삭제한다. |
 | basis | TEXT | | 산정 근거 |
 | entered_by | INTEGER | 필수, FK users | 입력한 관리자 |
 | updated_at | TEXT | 필수 | |
@@ -457,6 +537,7 @@ erDiagram
 | review_comment | TEXT | | 검토 의견. 승인·반려 시 필수 |
 | reviewed_at | TEXT | | |
 | completed_at | TEXT | | 다시 제출한 시각 |
+| reopen_snapshot | TEXT | JSON | 승인한 시점의 평가 내용(종합의견, 항목별 등급·점수·의견). `APPROVED`, `COMPLETED`면 필수. 다시 제출할 때 이 값과 견주어 `score_changes`를 만든다. |
 
 한 평가에 진행 중인 요청은 1건이다: `UNIQUE (evaluation_id) WHERE status IN ('REQUESTED', 'APPROVED')`.
 
@@ -490,7 +571,9 @@ erDiagram
 | project_id | INTEGER | 필수, FK projects | |
 | version_no | INTEGER | 필수, (project_id, version_no) UNIQUE | 1부터 차례로 |
 | status | TEXT | 필수, `CONFIRMED` / `CANCELLED` | |
-| settings_snapshot | TEXT | 필수, JSON | 확정 시점의 평가기준과 집계 설정 |
+| settings_snapshot | TEXT | 필수, JSON | 확정 시점의 집계 설정, 평가항목(문항별 입력 방식과 등급 점수 포함), 평가등급, 추정가격, 사업예산 |
+| summary_snapshot | TEXT | 필수, JSON | 집계표의 머리 정보: 정성·정량·기술·가격 배점 합계, 최고·최저점 제외를 실제로 적용했는지, 안내 문구 |
+| roster_snapshot | TEXT | 필수, JSON | 확정 시점의 명단: 발주부서명, 업체(업체명, 평가 순서, 제외 여부, 입찰가격, 직접 입력한 가격점수의 근거), 평가위원(성명, 소속, 내부·외부, 제외 여부), 확정자와 가격 산식 변경자의 성명 |
 | evaluator_count | INTEGER | 필수 | 집계에 들어간 위원 수 |
 | confirmed_by | INTEGER | 필수, FK users | |
 | confirmed_at | TEXT | 필수 | |
@@ -499,6 +582,8 @@ erDiagram
 | cancel_reason | TEXT | | 취소 사유. `CANCELLED`면 필수 |
 
 한 사업에 유효한 확정은 1건이다: `UNIQUE (project_id) WHERE status = 'CONFIRMED'`.
+
+확정된 보고서는 세 저장본과 `result_items`만으로 만든다. `vendors`나 `users`를 나중에 고쳐도 확정된 보고서의 이름은 바뀌지 않는다. `summary_snapshot`과 `roster_snapshot`은 저장용이라 코드의 `ResultVersion` 타입에는 없고, 집계(`AggregateResult`)와 보고서 자료(`ReportData`)를 만들 때 쓴다.
 
 #### result_items — 업체별 확정 결과
 
@@ -549,17 +634,24 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 
 | 규칙 | 방법 |
 |---|---|
-| 변경이력과 접속·변경 기록은 수정·삭제 불가 | `score_changes`, `price_formula_changes`, `audit_logs`에 `BEFORE UPDATE`, `BEFORE DELETE` 트리거를 두고 `RAISE(ABORT, ...)` |
+| 변경이력, 접속·변경 기록, 안내 메일 기록은 추가만 가능(수정·삭제 불가) | `score_changes`, `price_formula_changes`, `audit_logs`, `evaluator_mails`에 `BEFORE UPDATE`, `BEFORE DELETE` 트리거를 두고 `RAISE(ABORT, ...)` |
 | 확정된 사업의 가격 산식 수정 불가 | `projects`의 `BEFORE UPDATE OF price_formula_json` 트리거에서 `OLD.status = 'CONFIRMED'`면 `RAISE(ABORT, ...)` |
-| 제출된 평가의 점수는 수정 불가 | `scores`의 `BEFORE INSERT / UPDATE / DELETE` 트리거에서 `evaluations.status = 'SUBMITTED'`면 `RAISE(ABORT, ...)` |
-| 평가 개시 후 평가기준 수정 불가 | `criteria`, `grade_levels`의 트리거에서 `projects.status <> 'DRAFT'`면 `RAISE(ABORT, ...)` |
-| 확정 결과의 점수·순위 수정 불가 | `result_items`의 `BEFORE UPDATE OF` 트리거로 협상 진행 컬럼 외의 변경을 막는다. |
+| 제출된 평가의 점수와 의견은 수정 불가 | `scores`의 `BEFORE INSERT / UPDATE / DELETE` 트리거에서 `evaluations.status = 'SUBMITTED'`면 `RAISE(ABORT, ...)`. `evaluations.overall_comment`의 변경과 제출된 `evaluations` 행의 삭제도 같은 방법으로 막는다. |
+| 평가 개시 후 평가기준 수정 불가 | `criteria`, `grade_levels`, `criterion_grade_scores`의 `BEFORE INSERT / UPDATE / DELETE` 트리거에서 `projects.status <> 'DRAFT'`면 `RAISE(ABORT, ...)` |
+| 평가 개시 후 집계 설정과 발주부서 수정 불가 | `projects`의 `BEFORE UPDATE` 트리거에서 `OLD.status <> 'DRAFT'`이고 `total_score`, `grade_input_mode`, `comment_required`, `trim_mode`, `decimal_places`, `rounding_mode`, `tie_break_rule`, `negotiation_threshold_rate`, `department_id` 중 하나라도 달라지면(`OLD.x IS NOT NEW.x`) `RAISE(ABORT, ...)`. 추정가격, 사업예산, 평가 일시·장소는 평가중에 바꿀 수 있어 넣지 않는다. |
+| 평가가 시작된 사업은 삭제 불가 | `projects`의 `BEFORE DELETE` 트리거에서 `OLD.status <> 'DRAFT'`면 `RAISE(ABORT, ...)` |
+| 확정 결과의 점수·순위 수정 불가 | `result_items`의 `BEFORE UPDATE OF` 트리거로 협상 진행 컬럼 외의 변경을 막고, `BEFORE DELETE` 트리거로 삭제를 막는다. |
+| 확정 시점의 저장본 수정 불가 | `result_versions`의 `BEFORE UPDATE OF` 트리거로 `status`와 취소 컬럼(`cancelled_by`, `cancelled_at`, `cancel_reason`) 외의 변경을 막고, `BEFORE DELETE` 트리거로 삭제를 막는다. |
+| 역할과 부서의 짝 | `users`에 `CHECK`. `DEPT_ADMIN`이면 `department_id`가 있어야 하고 `ADMIN`이면 NULL이어야 한다. |
+| 부서 소속 위원은 그 부서의 사업에만 배정 | `project_evaluators`의 `BEFORE INSERT`와 `BEFORE UPDATE OF project_id, user_id`, `users`의 `BEFORE UPDATE OF department_id`, `projects`의 `BEFORE UPDATE OF department_id` 트리거에서, 배정된 위원의 `users.department_id`가 NULL이 아니고 `projects.department_id`와 다르게 되면 `RAISE(ABORT, ...)`. 제외된(`EXCLUDED`) 배정도 함께 본다. |
 | 평가 하나에 진행 중인 변경 요청 1건 | 부분 UNIQUE 인덱스 |
 | 사업 하나에 유효한 확정 1건 | 부분 UNIQUE 인덱스 |
 | 위원 한 명에 종류별 유효 서약 1건 | 부분 UNIQUE 인덱스 |
 | 점수 범위, 선택값 | `CHECK` 제약. 배점 이하 여부는 다른 테이블을 봐야 하므로 API에서 검사한다. |
 
-최종제출, 재평가 후 다시 제출, 결과 확정은 여러 테이블을 함께 바꾸므로 각각 하나의 트랜잭션으로 처리한다.
+**DB가 막지 못하는 것** — SQLite에는 사용자별로 행을 가리는 기능이 없다. "부서관리자는 소속 부서 사업만"이라는 범위는 API가 막는다. 사업이나 딸린 자료를 id로 찾는 코드를 한곳에 모으고, 그 안에서 `projects.department_id`를 견주어 다르면 없는 자료로 처리한다. 화면마다 따로 검사하면 빠뜨리는 곳이 생긴다.
+
+평가 개시와 개시 취소, 최종제출, 변경 요청 승인, 재평가 후 다시 제출, 결과 확정은 여러 테이블을 함께 바꾸므로 각각 하나의 트랜잭션으로 처리한다.
 
 ## 4.5 인덱스
 
@@ -570,6 +662,7 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 | criteria | (project_id, parent_id, sort_order) | 평가항목 트리 조회 |
 | project_vendors | (project_id, order_no) | 평가 순서대로 조회 |
 | evaluations | (project_vendor_id, status) | 업체별 집계, 진행현황 |
+| evaluator_mails | (project_id, sent_at) | 안내 메일 기록 조회 |
 | change_requests | (status, requested_at) | 승인 대기 목록 |
 | audit_logs | (project_id, created_at), (actor_id, created_at), (action, created_at) | 기록 조회 필터 |
 
@@ -578,4 +671,6 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 - **집계 결과는 확정 전에는 저장하지 않는다.** 화면을 열 때마다 제출된 평가로 계산한다. 저장해 두면 점수가 바뀔 때마다 다시 맞춰야 하고, 어긋날 위험이 생긴다. 확정할 때만 `result_versions`, `result_items`에 저장한다.
 - **"미시작" 상태는 행이 없는 것으로 표현한다.** `evaluations` 행은 평가위원이 그 업체에 처음 입력할 때 만든다.
 - **업체는 마스터(`vendors`)와 참가(`project_vendors`)로 나눈다.** 같은 업체가 여러 사업에 참가해도 기본정보를 한 번만 관리한다.
-- **로그인 세션 저장 방식은 3단계 구현 때 정한다.** 이 ERD에는 넣지 않았다.
+- **배정 위원과 업체의 부서는 따로 두지 않는다.** 사업에 딸린 자료의 부서는 언제나 `projects.department_id`로 정한다. 두 곳에 두면 어긋날 수 있다.
+- **문항별 등급 점수는 `criteria`의 JSON이 아니라 표로 둔다.** 등급을 지우거나 배점을 바꿀 때 외래키와 제약으로 짝이 맞는지 볼 수 있다.
+- **로그인 세션 저장 방식은 3단계 구현 때 정한다.** 이 ERD에는 넣지 않았다. 어떤 방식이든 비밀번호가 바뀌면(본인 변경, 초기화, 위원의 관리 부서 변경) 옛 비밀번호로 연 로그인은 끊는다. 본인이 비밀번호를 바꾼 그 로그인만 이어 간다.

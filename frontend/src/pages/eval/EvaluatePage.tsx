@@ -1,9 +1,10 @@
 /**
- * E-04 평가: 업체 선택 막대, 평가부문별 항목 카드, 등급 버튼(또는 점수 입력), 항목 의견, 종합의견.
+ * E-04 평가: 업체 선택 막대, 평가부문별 항목 카드, 등급 버튼이나 점수 입력란(문항마다 다르다), 항목 의견, 종합의견.
  * 입력할 때마다 자동으로 저장하고, 아래 고정 막대에 진행 상황과 저장 시각을 보여준다.
  * 다른 위원의 점수, 평균, 순위, 가격은 이 화면에 없다(API가 내려보내지 않는다).
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { api } from '../../api'
 import type { MyProjectView } from '../../api'
@@ -17,20 +18,26 @@ import {
   buildSections,
   criterionAnchor,
   isBlank,
+  isGradeItem,
   itemScore,
   leavesOf,
   progressState,
-  tidy,
+  unsettledReason,
   vendorProgressList,
 } from '../../features/eval/model'
 import type { ItemValue, VendorProgress } from '../../features/eval/model'
 import { ProposalButtons } from '../../features/eval/ProposalButtons'
+import type { SavePatch } from '../../features/eval/saveLine'
 import { useAutoSave } from '../../features/eval/useAutoSave'
 import { VendorBar } from '../../features/eval/VendorBar'
-import type { Criterion, Id } from '../../domain/types'
+import { sumScores } from '../../domain/scoring'
+import type { Criterion, Id, Score } from '../../domain/types'
+import { useUnsavedChanges } from '../../hooks'
 import { BottomBar, Button, ButtonLink, Card, Field, Modal, Notice, Textarea, formatNumber, formatTime } from '../../ui'
 
 type Vendor = MyProjectView['vendors'][number]
+
+type ScorePatch = Parameters<typeof api.saveScore>[3]
 
 /** 글자를 치는 동안 저장을 미루는 시간(ms). 입력란을 벗어나면 바로 저장한다. */
 const SCORE_DELAY = 600
@@ -38,21 +45,52 @@ const TEXT_DELAY = 800
 
 const EMPTY_VALUE: ItemValue = { gradeLevelId: null, score: null, comment: '' }
 
-function initialItems(view: MyProjectView, projectVendorId: Id): Record<Id, ItemValue> {
-  const evaluation = view.evaluations.find((row) => row.projectVendorId === projectVendorId)
-  const items: Record<Id, ItemValue> = {}
-  for (const score of evaluation?.scores ?? []) {
-    items[score.criterionId] = { gradeLevelId: score.gradeLevelId, score: score.score, comment: score.comment ?? '' }
+const OVERALL_KEY = 'overall'
+const itemKey = (criterionId: Id): string => `c:${criterionId}`
+/** 의견을 적는 중임을 나타내는 표시. 저장은 점수와 함께 itemKey로 한다. */
+const commentKey = (criterionId: Id): string => `c:${criterionId}:comment`
+
+function valueOf(score: Score | undefined): ItemValue {
+  return score === undefined ? EMPTY_VALUE : { gradeLevelId: score.gradeLevelId, score: score.score, comment: score.comment ?? '' }
+}
+
+function sameValue(a: ItemValue, b: ItemValue): boolean {
+  return a.gradeLevelId === b.gradeLevelId && a.score === b.score && a.comment === b.comment
+}
+
+const hasScore = (patch: SavePatch | null): boolean => patch !== null && ('score' in patch || 'gradeLevelId' in patch)
+const hasComment = (patch: SavePatch | null): boolean => patch !== null && 'comment' in patch
+
+/** 저장된 값에 아직 저장이 끝나지 않은 값을 얹은 것. 점수를 지우면 서버처럼 의견도 지운다. */
+function withUnsaved(value: ItemValue, patch: ScorePatch): ItemValue {
+  if (patch.score === null) return EMPTY_VALUE
+  return {
+    gradeLevelId: patch.gradeLevelId === undefined ? value.gradeLevelId : patch.gradeLevelId,
+    score: patch.score === undefined ? value.score : patch.score,
+    comment: patch.comment === undefined ? value.comment : (patch.comment ?? ''),
   }
-  return items
+}
+
+/** 이 업체의 저장된 값 */
+interface Stored {
+  items: Record<Id, ItemValue>
+  overall: string
+}
+
+function storedValues(view: MyProjectView, projectVendorId: Id): Stored {
+  const evaluation = view.evaluations.find((row) => row.projectVendorId === projectVendorId)
+  return {
+    items: Object.fromEntries((evaluation?.scores ?? []).map((score) => [score.criterionId, valueOf(score)])),
+    overall: evaluation?.overallComment ?? '',
+  }
 }
 
 function VendorForm({ vendor }: { vendor: Vendor }) {
-  const { view, projectId, setView, reload } = useEvalProject()
+  const { view, projectId, reload, saveLine, setLeaveGuard } = useEvalProject()
   const navigate = useNavigate()
   const location = useLocation()
   const projectVendorId = vendor.projectVendorId
-  const byGrade = view.project.scoringMethod === 'GRADE'
+  const { gradeInputMode } = view.project
   const commentRequired = view.project.commentRequired
 
   const evaluation = view.evaluations.find((row) => row.projectVendorId === projectVendorId)
@@ -61,13 +99,87 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   const readOnly = view.project.status !== 'OPEN' || evaluation?.status === 'SUBMITTED'
   const reopened = evaluation?.status === 'REOPENED'
 
-  // 이 업체 화면에 들어올 때 저장된 값으로 시작하고, 그 뒤로는 화면의 값이 기준이다(입력 중에 덮어쓰지 않는다).
-  const [items, setItems] = useState<Record<Id, ItemValue>>(() => initialItems(view, projectVendorId))
-  const [overall, setOverall] = useState(() => evaluation?.overallComment ?? '')
+  const autoSave = useAutoSave(saveLine, String(projectVendorId))
+
+  // 화면의 값. 저장된 값(앞서 떠날 때 보낸 저장이 남아 있으면 그 값)으로 시작하고, 고치는 중이 아닌 칸은 새로 읽은 저장값을 따라간다.
+  const stored = useMemo(() => storedValues(view, projectVendorId), [view, projectVendorId])
+  const [items, setItems] = useState(() => {
+    const values = { ...stored.items }
+    for (const leaf of leaves) {
+      const patch = readOnly ? null : autoSave.unsaved(itemKey(leaf.id))
+      if (patch !== null) values[leaf.id] = withUnsaved(values[leaf.id] ?? EMPTY_VALUE, patch)
+    }
+    return values
+  })
+  const [overall, setOverall] = useState(() => {
+    const patch = readOnly ? null : autoSave.unsaved(OVERALL_KEY)
+    return typeof patch?.comment === 'string' ? patch.comment : stored.overall
+  })
   const [leaving, setLeaving] = useState(false)
   const [proposalsOpen, setProposalsOpen] = useState(false)
 
-  const autoSave = useAutoSave<MyProjectView>(setView, () => void reload())
+  /** 이대로는 저장할 수 없어 고쳐야 하는 문항인지 */
+  const isUnsettled = (leaf: Criterion): boolean => !readOnly && unsettledReason(leaf, items[leaf.id] ?? EMPTY_VALUE) !== null
+
+  /** 고친 뒤 아직 입력란을 벗어나지 않은 칸 */
+  const editing = useRef(new Set<string>())
+  /** 화면에 마지막으로 반영한 저장값. 여기서 달라진 칸만 맞춘다. */
+  const applied = useRef(stored)
+
+  /** 저장된 값이 바뀐 칸을 화면에 반영한다(같은 계정의 다른 탭에서 고친 값 등). 고치는 중이거나 저장이 남은 칸은 두었다가 나중에 맞춘다. */
+  function followStored() {
+    if (applied.current === stored) return
+    const next: Stored = { items: { ...applied.current.items }, overall: applied.current.overall }
+    const changed: Record<Id, ItemValue> = {}
+    let waiting = false
+    for (const leaf of leaves) {
+      const before = applied.current.items[leaf.id] ?? EMPTY_VALUE
+      const now = stored.items[leaf.id] ?? EMPTY_VALUE
+      if (sameValue(before, now)) continue
+      const unsaved = readOnly ? null : autoSave.unsaved(itemKey(leaf.id))
+      if ((!readOnly && editing.current.has(itemKey(leaf.id))) || hasScore(unsaved) || isUnsettled(leaf)) {
+        waiting = true
+        continue
+      }
+      // 의견을 적는 중이거나 의견의 저장이 남았으면 점수만 맞추고, 의견은 그 뒤에 맞춘다.
+      if (!readOnly && (editing.current.has(commentKey(leaf.id)) || hasComment(unsaved))) {
+        if (before.comment !== now.comment) waiting = true
+        const scoreOnly = { ...now, comment: before.comment }
+        if (sameValue(before, scoreOnly)) continue
+        next.items[leaf.id] = scoreOnly
+        changed[leaf.id] = { ...now, comment: (items[leaf.id] ?? EMPTY_VALUE).comment }
+        continue
+      }
+      next.items[leaf.id] = now
+      changed[leaf.id] = now
+    }
+    if (applied.current.overall !== stored.overall) {
+      if (!readOnly && (editing.current.has(OVERALL_KEY) || autoSave.unsaved(OVERALL_KEY) !== null)) waiting = true
+      else {
+        next.overall = stored.overall
+        setOverall(stored.overall)
+      }
+    }
+    applied.current = waiting ? next : stored
+    if (Object.keys(changed).length > 0) setItems((prev) => ({ ...prev, ...changed }))
+  }
+  // 새로 읽었을 때와 저장이 끝났을 때 맞춘다. 맞출 것이 없으면 아무 일도 하지 않는다.
+  useEffect(followStored)
+
+  /**
+   * Tab으로 옮긴 입력란이 아래 고정 막대에 걸치면 마저 끌어 올린다. 브라우저는 여러 줄 입력란을 글자가 있는 곳까지만 올린다.
+   * 마우스로 누를 때 화면이 움직이면 엉뚱한 곳이 눌리므로 키보드로 옮길 때만 한다.
+   */
+  function showFocused(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Tab' && event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  /** 입력란을 벗어나면 기다리던 저장을 바로 보낸다. */
+  function finishEditing(...keys: string[]) {
+    keys.forEach((key) => editing.current.delete(key))
+    autoSave.sendWaiting()
+    followStored()
+  }
 
   // 확인 화면에서 "입력하러 가기"로 왔으면 그 항목으로 간다. 아니면 맨 위에서 시작한다.
   const anchor = location.hash.startsWith('#') ? location.hash.slice(1) : ''
@@ -84,9 +196,10 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   }, [anchor])
 
   // 화면에 입력된 값 기준의 진행 상황
-  const scoreOf = (leaf: Criterion): number | null => itemScore(leaf, items[leaf.id] ?? EMPTY_VALUE, byGrade, view.gradeLevels)
+  const scoreOf = (leaf: Criterion): number | null => itemScore(leaf, items[leaf.id] ?? EMPTY_VALUE, view.gradeLevels, gradeInputMode)
+  const unsettled = leaves.filter(isUnsettled)
   const filled = leaves.filter((leaf) => scoreOf(leaf) !== null).length
-  const sum = tidy(leaves.reduce((total, leaf) => total + (scoreOf(leaf) ?? 0), 0))
+  const sum = sumScores(leaves.map((leaf) => scoreOf(leaf) ?? 0))
   const hasOverall = !isBlank(overall)
 
   const progressList: VendorProgress[] = vendorProgressList(view).map((row) =>
@@ -102,39 +215,104 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
       : row,
   )
 
+  function saveItem(leaf: Criterion, patch: ScorePatch, delay: number) {
+    autoSave.schedule(itemKey(leaf.id), patch, (merged) => api.saveScore(projectId, projectVendorId, leaf.id, merged), delay)
+  }
+
+  /** 보내지 않은 점수를 버린다. 저장된 점수가 없으면 의견만 따로 저장할 수 없으므로 의견도 화면에만 둔다. */
+  function holdScore(leaf: Criterion) {
+    autoSave.cancel(itemKey(leaf.id), stored.items[leaf.id] === undefined ? undefined : ['gradeLevelId', 'score'])
+  }
+
+  // 다른 탭에서 점수를 비워 의견만 남은 문항은 보내도 거절된다. 점수를 다시 넣을 때 함께 저장한다.
+  useLayoutEffect(() => {
+    for (const leaf of leaves) if (stored.items[leaf.id] === undefined && isUnsettled(leaf)) holdScore(leaf)
+  })
+
   function changeItem(leaf: Criterion, next: ItemValue, kind: ItemChangeKind) {
     setItems((prev) => ({ ...prev, [leaf.id]: next }))
-    const score = itemScore(leaf, next, byGrade, view.gradeLevels)
-    const delay = kind === 'grade' ? 0 : kind === 'score' ? SCORE_DELAY : TEXT_DELAY
-    autoSave.schedule(
-      `c:${leaf.id}`,
-      () =>
-        api.saveScore(
-          projectId,
-          projectVendorId,
-          leaf.id,
-          // 점수가 비었거나 범위를 벗어났으면 저장된 값을 지운다(화면에 보이는 것과 저장된 것이 달라지지 않게 한다).
-          score === null
-            ? { gradeLevelId: null, score: null }
-            : byGrade
-              ? { gradeLevelId: next.gradeLevelId, comment: next.comment }
-              : { score: next.score, comment: next.comment },
-        ),
-      delay,
+    // 등급 버튼은 누르는 것으로 끝나므로 고치는 중으로 두지 않는다.
+    if (kind === 'score') editing.current.add(itemKey(leaf.id))
+    if (kind === 'comment') editing.current.add(commentKey(leaf.id))
+    if (kind === 'comment') {
+      // 점수를 함께 보내면 다른 탭에서 고친 점수를 화면에 남은 예전 점수로 되돌리게 된다.
+      saveItem(leaf, { comment: next.comment }, TEXT_DELAY)
+      return
+    }
+    if (unsettledReason(leaf, next) !== null) {
+      // 저장된 점수와 의견은 그대로 두고, 고칠 때까지 이 화면에 머물게 한다.
+      holdScore(leaf)
+      return
+    }
+    if (!isGradeItem(leaf) && next.score === null) {
+      saveItem(leaf, { gradeLevelId: null, score: null }, SCORE_DELAY)
+      return
+    }
+    const saved = stored.items[leaf.id]
+    saveItem(
+      leaf,
+      {
+        ...(isGradeItem(leaf) ? { gradeLevelId: next.gradeLevelId } : { score: next.score }),
+        // 저장된 것과 다른 의견이 화면에 있으면 함께 저장한다.
+        ...(saved === undefined || saved.comment.trim() !== next.comment.trim() ? { comment: next.comment } : {}),
+      },
+      kind === 'grade' ? 0 : SCORE_DELAY,
     )
+  }
+
+  function focusScore(leaf: Criterion) {
+    document.getElementById(criterionAnchor(leaf.id))?.querySelector('input')?.focus()
+  }
+
+  function restoreScore(leaf: Criterion) {
+    const saved = stored.items[leaf.id]
+    if (saved === undefined) return
+    holdScore(leaf)
+    setItems((prev) => ({ ...prev, [leaf.id]: { ...(prev[leaf.id] ?? saved), score: saved.score } }))
+    focusScore(leaf)
+  }
+
+  function clearItem(leaf: Criterion) {
+    setItems((prev) => ({ ...prev, [leaf.id]: EMPTY_VALUE }))
+    autoSave.cancel(itemKey(leaf.id))
+    saveItem(leaf, { gradeLevelId: null, score: null }, 0)
+    focusScore(leaf)
   }
 
   function changeOverall(text: string) {
     setOverall(text)
-    autoSave.schedule('overall', () => api.saveOverallComment(projectId, projectVendorId, text), TEXT_DELAY)
+    editing.current.add(OVERALL_KEY)
+    autoSave.schedule(
+      OVERALL_KEY,
+      { comment: text },
+      (patch) => api.saveOverallComment(projectId, projectVendorId, patch.comment),
+      TEXT_DELAY,
+    )
   }
 
-  /** 남은 저장을 끝내고 다른 화면으로 간다. 저장하지 못하면 이 화면에 남는다. */
+  /** 저장할 수 없는 문항이 있으면 그 문항으로 데려가고 true를 돌려준다. */
+  function stopAtUnsettled(): boolean {
+    if (unsettled.length === 0) return false
+    focusScore(unsettled[0])
+    return true
+  }
+  // 단계 표시줄과 목록 링크로 떠날 때도 그 문항으로 데려간다.
+  useEffect(() => {
+    setLeaveGuard(stopAtUnsettled)
+    return () => setLeaveGuard(null)
+  })
+
+  // 그 밖의 길(뒤로가기, 위쪽 막대, 새로고침)로 떠날 때는 확인받는다. 기다리는 저장은 떠나도 보내므로 묻지 않지만,
+  // 한 번 실패한 저장은 다시 보내는 중이어도 성공할 때까지 묻는다.
+  const unsaved = useUnsavedChanges(!readOnly && (autoSave.hasFailed || unsettled.length > 0))
+
+  /** 남은 저장을 끝내고 다른 화면으로 간다. 고칠 문항이 있거나 저장하지 못하면 이 화면에 남는다. */
   async function go(path: string) {
     if (readOnly) {
       navigate(path)
       return
     }
+    if (stopAtUnsettled()) return
     setLeaving(true)
     const saved = await autoSave.flush()
     if (!saved) {
@@ -142,6 +320,8 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
       return
     }
     await reload()
+    // 기다리는 사이에 다른 화면으로 떠났으면 끌고 오지 않는다.
+    if (unsaved.release()) return
     navigate(path)
   }
 
@@ -158,6 +338,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   let saveText: string
   if (readOnly) saveText = '제출한 평가입니다. 고칠 수 없습니다.'
   else if (failed) saveText = `저장하지 못했습니다. ${autoSave.errorMessage ?? '잠시 후 [다시 저장]을 눌러 주세요.'}`
+  else if (unsettled.length > 0) saveText = `저장하지 않은 문항이 ${unsettled.length}개 있습니다. 점수를 고쳐 주세요.`
   else if (autoSave.status === 'saving') saveText = '저장하는 중입니다…'
   else if (autoSave.status === 'saved') saveText = `${formatTime(autoSave.savedAt)} 자동 저장됨`
   else if (evaluation?.savedAt) saveText = `${formatTime(evaluation.savedAt)} 자동 저장됨`
@@ -165,7 +346,8 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
 
   return (
     <>
-      <div className="stack">
+      {/* 다음 화면이 그려지기 전까지 이 업체의 입력란이 남아 있다. 그 사이의 입력이 앞 업체의 점수를 바꾸지 않게 막는다. */}
+      <div className="stack" inert={leaving} onKeyUp={showFocused}>
         <VendorBar
           items={progressList}
           currentId={projectVendorId}
@@ -209,13 +391,16 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
               <CriterionItem
                 key={leaf.id}
                 criterion={leaf}
-                byGrade={byGrade}
                 gradeLevels={view.gradeLevels}
+                gradeInputMode={gradeInputMode}
                 value={items[leaf.id] ?? EMPTY_VALUE}
+                savedScore={stored.items[leaf.id]?.score ?? null}
                 readOnly={readOnly}
                 highlighted={anchor === criterionAnchor(leaf.id)}
                 onChange={(value, kind) => changeItem(leaf, value, kind)}
-                onBlur={() => void autoSave.flush()}
+                onBlur={() => finishEditing(itemKey(leaf.id), commentKey(leaf.id))}
+                onRestore={() => restoreScore(leaf)}
+                onClear={() => clearItem(leaf)}
               />
             ))}
           </Card>
@@ -231,7 +416,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
               <Textarea
                 value={overall}
                 onChange={changeOverall}
-                onBlur={() => void autoSave.flush()}
+                onBlur={() => finishEditing(OVERALL_KEY)}
                 rows={4}
                 maxLength={2000}
                 disabled={readOnly}
@@ -242,7 +427,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
       </div>
 
       <BottomBar
-        tone={failed && !readOnly ? 'warning' : 'default'}
+        tone={!readOnly && (failed || unsettled.length > 0) ? 'warning' : 'default'}
         info={
           <div className="eval-bar-info">
             <span className="eval-bar-info__main">
@@ -253,7 +438,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
         }
       >
         {failed && !readOnly && (
-          <Button size="lg" onClick={autoSave.retry}>
+          <Button size="lg" onClick={() => void autoSave.flush()}>
             다시 저장
           </Button>
         )}

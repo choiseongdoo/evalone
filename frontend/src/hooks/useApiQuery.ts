@@ -102,7 +102,13 @@ export function useApiQuery<T>(
     const unsubscribers: (() => void)[] = []
     if (watch) {
       unsubscribers.push(api.onDataChanged(schedule))
-      unsubscribers.push(onLocalDataChanged(schedule))
+      unsubscribers.push(
+        onLocalDataChanged(() => {
+          // 저장하기 전에 읽기 시작한 응답이 늦게 도착해 옛 값으로 되돌리지 않게 버린다.
+          seq.current += 1
+          schedule()
+        }),
+      )
     }
     let interval: ReturnType<typeof setInterval> | null = null
     if (pollMs !== undefined && pollMs > 0) {

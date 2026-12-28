@@ -85,6 +85,23 @@ describe('useApiQuery', () => {
     await waitFor(() => expect(result.current.data).toBe(3))
   })
 
+  it('저장하기 전에 읽기 시작한 응답은 저장한 뒤에 도착해도 쓰지 않는다', async () => {
+    const answers: ((value: string) => void)[] = []
+    const fn = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)))
+    const { result } = renderHook(() => useApiQuery(fn, []))
+    await act(async () => answers[0]('처음'))
+    act(() => mockApi.listeners.forEach((listener) => listener()))
+    await waitFor(() => expect(fn).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      notifyDataChanged()
+      answers[1]('저장 전 값')
+    })
+    expect(result.current.data).toBe('처음')
+    await waitFor(() => expect(fn).toHaveBeenCalledTimes(3))
+    await act(async () => answers[2]('저장한 값'))
+    expect(result.current).toMatchObject({ data: '저장한 값', loading: false })
+  })
+
   it('reload로 다시 불러온다', async () => {
     let count = 0
     const fn = vi.fn(() => Promise.resolve(++count))

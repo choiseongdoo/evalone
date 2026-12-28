@@ -12,7 +12,7 @@ import { useMemo, useState } from 'react'
 import { api } from '../../api'
 import { validatePriceFormula } from '../../domain/priceFormula'
 import type { Id, PriceFormula, Project } from '../../domain/types'
-import { useRunAction } from '../../hooks'
+import { DISCARD_ON_CLOSE, useRunAction, useUnsavedChanges } from '../../hooks'
 import { Button, Modal, Notice, useConfirm } from '../../ui'
 import { issueLocation, toFormulaDraft, toPriceFormula } from './formulaEditorModel'
 import type { ExampleSettings, FormulaDraft } from './formulaEditorModel'
@@ -60,6 +60,8 @@ function EditorBody({ title, initial, target, onClose }: PriceFormulaEditorModal
   const nameError = draft.mode === 'FORMULA' && draft.name.trim() === '' ? '산식 이름을 입력하세요.' : undefined
   const canSave = errors.length === 0 && nameError === undefined
   const dirty = JSON.stringify(formula) !== initialSignature
+  // 창이 떠 있어도 뒤로가기와 새로고침은 할 수 있다.
+  useUnsavedChanges(dirty)
 
   const isProject = target.kind === 'project'
   const projectStatus = target.kind === 'project' ? target.project.status : null
@@ -78,13 +80,7 @@ function EditorBody({ title, initial, target, onClose }: PriceFormulaEditorModal
   async function requestClose() {
     if (pending) return
     if (dirty) {
-      const { confirmed } = await confirm({
-        title: '편집 닫기',
-        message: '저장하지 않은 내용이 사라집니다. 닫을까요?',
-        confirmLabel: '저장하지 않고 닫기',
-        cancelLabel: '계속 편집',
-        tone: 'danger',
-      })
+      const { confirmed } = await confirm(DISCARD_ON_CLOSE)
       if (!confirmed) return
     }
     onClose()

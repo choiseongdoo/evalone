@@ -12,6 +12,8 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   LOGOUT: '로그아웃',
   PASSWORD_CHANGE: '비밀번호 변경',
   PASSWORD_RESET: '비밀번호 초기화',
+  DEPARTMENT_CREATE: '부서 등록',
+  DEPARTMENT_UPDATE: '부서 수정',
   USER_CREATE: '사용자 등록',
   USER_UPDATE: '사용자 수정',
   VENDOR_CREATE: '업체 등록',
@@ -36,10 +38,12 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   EVALUATOR_UNASSIGN: '평가위원 배정 취소',
   EVALUATOR_EXCLUDE: '평가위원 제외',
   EVALUATOR_RESTORE: '평가위원 제외 취소',
+  EVALUATOR_MAIL_SEND: '평가위원 안내 메일',
   PLEDGE_SIGN: '서약서 제출',
   PLEDGE_RESET: '서약 초기화',
   QUANT_SCORE_SAVE: '정량점수 입력',
-  BID_PRICE_SAVE: '입찰가격·가격점수 입력',
+  BID_PRICE_SAVE: '입찰가격 입력',
+  MANUAL_PRICE_SAVE: '가격점수 직접 입력',
   EVALUATION_SUBMIT: '최종제출',
   EVALUATION_RESUBMIT: '재평가 제출',
   CHANGE_REQUEST_CREATE: '변경 요청',
@@ -59,6 +63,7 @@ export function auditActionLabel(action: AuditAction): string {
 }
 
 const ENTITY_LABELS: Record<string, string> = {
+  departments: '부서',
   users: '사용자 계정',
   vendors: '업체',
   projects: '사업',
@@ -69,12 +74,14 @@ const ENTITY_LABELS: Record<string, string> = {
   price_formula_templates: '가격 산식 보관함',
   project_vendors: '참가업체',
   project_evaluators: '평가위원 배정',
+  evaluator_mails: '안내 메일',
   proposals: '제안서',
   quant_scores: '정량점수',
   evaluations: '평가표',
   change_requests: '변경 요청',
   result_versions: '확정 결과',
   result_items: '확정 결과(업체)',
+  audit_logs: '접속·변경 기록',
 }
 
 export function entityLabel(log: Pick<AuditLog, 'entityType' | 'entityId'>): string {
@@ -107,6 +114,7 @@ const EXPORT_KIND_LABELS: Record<string, string> = {
   EVALUATION_SHEET: '평가표',
   TALLY: '평가집계표',
   RESULT_REPORT: '결과보고서',
+  AUDIT_LOG: '접속·변경 기록',
 }
 const EXPORT_FORMAT_LABELS: Record<string, string> = { PDF: 'PDF', XLSX: '엑셀' }
 
