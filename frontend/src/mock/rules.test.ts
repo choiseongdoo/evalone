@@ -94,7 +94,7 @@ describe('평가위원은 본인 평가만 본다', () => {
 
     await expectApiError(evaluator.openProposal(priceProposal.id), 'FORBIDDEN')
     const opened = await evaluator.openProposal(openProposal.id)
-    expect(opened).toEqual({ url: 'blob:test', fileName: '가나정보기술_제안서.html', mimeType: 'text/html' })
+    expect(opened).toEqual({ url: 'blob:test', fileName: 'A업체_제안서.html', mimeType: 'text/html' })
 
     const logs = await admin.listAuditLogs({ action: 'PROPOSAL_DOWNLOAD' })
     expect(logs).toHaveLength(1)
@@ -216,7 +216,7 @@ describe('재평가와 점수 변경', () => {
     expect(requested).toMatchObject({
       request: { status: 'REQUESTED', evaluationId: target.id },
       evaluatorName: '평가위원1',
-      vendorName: '가나정보기술',
+      vendorName: 'A업체',
       requestedByName: '평가위원1',
       changes: [],
     })

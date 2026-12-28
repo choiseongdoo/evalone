@@ -269,7 +269,7 @@ function formatWon(value: number): string {
 
 const PROJECT_NAME = '2027학년도 학사정보시스템 고도화 사업'
 
-/** 샘플 제안서 본문(간단한 HTML 문서) */
+/** 샘플 제안서 본문(간단한 HTML 문서). 평가위원에게 공개하는 제안서에는 업체명을 적지 않는다. */
 export function sampleProposalHtml(vendorName: string, docType: ProposalDocType, bidPrice: number): string {
   const title = docType === 'PRICE' ? '가격제안서' : '제안서'
   const body =
@@ -299,12 +299,12 @@ export function sampleProposalHtml(vendorName: string, docType: ProposalDocType,
     '<html lang="ko">',
     '<head>',
     '<meta charset="utf-8">',
-    `<title>${escapeHtml(vendorName)} ${title}</title>`,
+    `<title>${docType === 'PRICE' ? `${escapeHtml(vendorName)} ` : ''}${title}</title>`,
     '<style>body{font-family:sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.7}h1{border-bottom:2px solid #333;padding-bottom:8px}</style>',
     '</head>',
     '<body>',
     `<h1>${escapeHtml(PROJECT_NAME)} ${title}</h1>`,
-    `<p>제안사: ${escapeHtml(vendorName)}</p>`,
+    docType === 'PRICE' ? `<p>제안사: ${escapeHtml(vendorName)}</p>` : '<p>제안사: 블라인드 평가를 위해 적지 않음</p>',
     ...body,
     '</body>',
     '</html>',

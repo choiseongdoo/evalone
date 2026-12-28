@@ -37,7 +37,7 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
         `요청 사유: ${item.request.reason}`,
       ].join('\n'),
       confirmLabel: '승인',
-      reason: { label: '검토 의견', placeholder: '승인하는 이유를 적어 주세요.' },
+      reason: { label: '검토 의견', placeholder: '승인하는 이유를 적어 주세요. 위원에게 보이므로 업체명은 적지 마세요.' },
     })
     if (!confirmed) return
     await run(() => api.approveChangeRequest(item.request.id, reason), {
@@ -54,7 +54,7 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
       ].join('\n'),
       tone: 'danger',
       confirmLabel: '반려',
-      reason: { label: '반려 사유', placeholder: '반려하는 이유를 적어 주세요. 요청한 위원에게 보입니다.' },
+      reason: { label: '반려 사유', placeholder: '반려하는 이유를 적어 주세요. 위원에게 보이므로 업체명은 적지 마세요.' },
     })
     if (!confirmed) return
     await run(() => api.rejectChangeRequest(item.request.id, reason), { successMessage: '변경 요청을 반려했습니다.' })

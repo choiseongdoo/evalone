@@ -764,13 +764,14 @@ async function readSettings(page) {
 // ---------------------------------------------------------------------------
 
 function proposalHtml(vendor, kind) {
-  const title = kind === 'PRICE' ? '가격제안서' : '기술제안서'
+  // 위원에게 공개하는 기술제안서에는 업체명을 적지 않는다.
+  const heading = kind === 'PRICE' ? `${vendor.name} 가격제안서` : '기술제안서'
   const body =
     kind === 'PRICE'
       ? `<p>입찰가격: 금 ${vendor.bidPrice.toLocaleString('en-US')}원 (${vendor.bidPrice})</p>`
-      : `<p>전체 흐름 점검용 기술제안서 본문입니다. 제안사 표시: FULLFLOW-TECH-${vendor.name}</p>`
+      : `<p>전체 흐름 점검용 기술제안서 본문입니다. 제안사 표시: FULLFLOW-TECH-${VENDORS.indexOf(vendor) + 1}</p>`
   return Buffer.from(
-    `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${vendor.name} ${title}</title></head><body><h1>${vendor.name} ${title}</h1>${body}</body></html>`,
+    `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${heading}</title></head><body><h1>${heading}</h1>${body}</body></html>`,
     'utf8',
   )
 }
@@ -927,7 +928,10 @@ async function readPriceTable(page) {
 // 평가위원 한 명의 흐름 (새 탭)
 // ---------------------------------------------------------------------------
 
-/** 평가위원 화면의 HTML에 입찰가격 숫자와 다른 위원의 이름이 없는지 본다. */
+/** 평가위원 화면에 업체명 대신 나오는 이름 */
+const blindName = (index) => `${'ABC'[index]}업체`
+
+/** 평가위원 화면의 HTML에 입찰가격 숫자, 업체명, 다른 위원의 이름이 없는지 본다. */
 async function assertNoLeak(page, screen, me) {
   const html = await page.content()
   const digits = html.replace(/,/g, '')
@@ -940,6 +944,9 @@ async function assertNoLeak(page, screen, me) {
     if (other.name !== me.name && html.includes(other.name)) {
       throw new Error(`확인 실패: ${me.name}의 ${screen} 화면 HTML에 다른 위원의 이름 "${other.name}"이(가) 들어 있습니다.`)
     }
+  }
+  for (const vendor of VENDORS) {
+    if (html.includes(vendor.name)) throw new Error(`확인 실패: ${me.name}의 ${screen} 화면 HTML에 업체명 "${vendor.name}"이(가) 들어 있습니다.`)
   }
   checkCount += 1
 }
@@ -989,6 +996,11 @@ async function runEvaluator(context, projectId, index, mailLink) {
   await assertNoLeak(page, '서약(보안서약서)', me)
   await signPledge(page, me, { conflict: false })
   await page.getByRole('heading', { name: /서약서 2 \/ 2/ }).waitFor()
+  same(
+    await page.getByRole('list', { name: '이 사업의 참가업체' }).getByRole('listitem').allInnerTexts(),
+    VENDORS.map((vendor) => vendor.name).sort((a, b) => a.localeCompare(b, 'ko')),
+    '이해충돌 확인서에는 실제 업체명이 평가 순서가 아닌 이름순으로 나옴',
+  )
   await signPledge(page, me, { conflict: true })
   await page.waitForURL(/\/guide$/)
   ok('보안서약서와 이해충돌 확인서 제출, 안내·제안서 화면으로 이동')
@@ -1015,20 +1027,23 @@ async function runEvaluator(context, projectId, index, mailLink) {
   check((await page.getByText('가격제안서').count()) === 0, '안내·제안서 화면에 가격제안서가 없음')
   const html = await page.content()
   check(
-    VENDORS.every((_, vendorIndex) => html.includes(techFileName(vendorIndex)) && !html.includes(priceFileName(vendorIndex))),
-    '업체마다 공개한 기술제안서 파일만 목록에 있음',
+    VENDORS.every(
+      (_, vendorIndex) =>
+        html.includes(`${blindName(vendorIndex)}_제안서.html`) && !html.includes(techFileName(vendorIndex)) && !html.includes(priceFileName(vendorIndex)),
+    ),
+    '업체마다 공개한 기술제안서만 가린 파일 이름(A업체_제안서.html …)으로 목록에 있음',
   )
   // 관리자가 올린 파일이 새 창으로 열리는지(첫 위원은 3곳 모두, 나머지는 한 곳씩 돌아가며)
   const toOpen = index === 0 ? VENDORS.map((_, vendorIndex) => vendorIndex) : [index % VENDORS.length]
   for (const vendorIndex of toOpen) {
     const vendor = VENDORS[vendorIndex]
     const popupPromise = page.waitForEvent('popup')
-    await page.getByRole('list', { name: `${vendor.name} 제안서` }).getByRole('button', { name: /보기/ }).click()
+    await page.getByRole('list', { name: `${blindName(vendorIndex)} 제안서` }).getByRole('button', { name: /보기/ }).click()
     const popup = await popupPromise
     await popup.waitForURL(/^blob:/)
     await popup.waitForLoadState('load')
     const text = await popup.locator('body').innerText()
-    if (!text.includes(`FULLFLOW-TECH-${vendor.name}`)) {
+    if (!text.includes(`FULLFLOW-TECH-${vendorIndex + 1}`)) {
       throw new Error(`확인 실패: ${vendor.name}의 제안서를 열었는데 올린 파일의 내용이 아닙니다.\n      ${text.slice(0, 200)}`)
     }
     await assertNoLeak(popup, '제안서 새 창', me)
@@ -1045,7 +1060,7 @@ async function runEvaluator(context, projectId, index, mailLink) {
       return match !== null && !vendorIds.includes(Number(match[1]))
     })
     vendorIds.push(Number(/\/vendors\/(\d+)$/.exec(page.url())[1]))
-    await page.getByRole('heading', { name: `${vendor.name} 평가`, exact: true }).waitFor()
+    await page.getByRole('heading', { name: `${blindName(vendorIndex)} 평가`, exact: true }).waitFor()
     const items = page.locator('.eval-item')
     await items.first().waitFor()
     if (vendorIndex === 0 && index === 0) {
@@ -1089,7 +1104,7 @@ async function runEvaluator(context, projectId, index, mailLink) {
       await item.getByRole('radio').nth(gradeNo - 1).check()
       await item.getByText(`선택: ${GRADE_LEVELS[gradeNo - 1].label} → ${score}점`, { exact: true }).waitFor()
     }
-    await page.getByLabel(/종합의견/).fill(`${me.name}의 ${vendor.name} 종합의견입니다. 제안 내용을 항목별로 검토했습니다.`)
+    await page.getByLabel(/종합의견/).fill(`${me.name}의 ${blindName(vendorIndex)} 종합의견입니다. 제안 내용을 항목별로 검토했습니다.`)
     // 아래 막대의 합계가 따로 계산한 이 위원의 정성 합계와 같아야 한다.
     const expectedTotal = EXPECTED[vendorIndex].evaluatorTotals[index]
     await page.getByText(`입력 ${itemCount} / ${itemCount} 항목 · 합계 ${expectedTotal} / ${TOTALS.qual}점`).waitFor()
@@ -1105,8 +1120,8 @@ async function runEvaluator(context, projectId, index, mailLink) {
   const reviewTable = page.getByRole('table', { name: '업체별 내 점수' })
   same(
     await reviewTable.locator('thead th').evaluateAll((cells) => cells.slice(2).map((cell) => cell.textContent.trim())),
-    VENDORS.map((vendor) => vendor.name),
-    '확인 화면의 업체 열이 평가 순서와 같음',
+    VENDORS.map((_, vendorIndex) => blindName(vendorIndex)),
+    '확인 화면의 업체 열이 A업체, B업체, C업체 순서로 나옴',
   )
   same(
     await reviewTable.locator('tfoot td').evaluateAll((cells) => cells.slice(1).map((cell) => cell.textContent.trim())),
@@ -1424,7 +1439,7 @@ async function scenario(browser, baseUrl) {
   await page.getByText('참가업체가 없습니다.').waitFor()
   for (const vendor of VENDORS) await addVendor(page, vendor)
   const vendorRows = await readRows(page.getByRole('table', { name: '참가업체' }))
-  same(vendorRows.map((cells) => [cells[0].replace(/[▲▼\s]/g, ''), cells[1]]), VENDORS.map((vendor, index) => [String(index + 1), vendor.name]), '참가업체 3곳이 추가한 순서대로 평가 순서 1·2·3')
+  same(vendorRows.map((cells) => [cells[0].replace(/[▲▼\s]/g, ''), cells[1]]), VENDORS.map((vendor, index) => [String(index + 1), `${vendor.name}평가위원에게는 ${blindName(index)}`]), '참가업체 3곳이 추가한 순서대로 평가 순서 1·2·3이고, 평가위원에게 보일 이름이 함께 나옴')
   for (let vendorIndex = 0; vendorIndex < VENDORS.length; vendorIndex += 1) {
     await uploadProposal(page, vendorIndex, 'PROPOSAL')
     await uploadProposal(page, vendorIndex, 'PRICE')

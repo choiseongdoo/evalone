@@ -107,7 +107,7 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
           .changeRequests()
           .filter((row) => row.status === 'REQUESTED')
           .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt) || a.id - b.id)
-          .map((row) => changeRequestView(db, row)),
+          .map((row) => changeRequestView(db, row, 'ADMIN')),
         recentLogs: clone(logs.slice(-20).reverse()),
       }
     },
@@ -402,7 +402,7 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
         entityId: request.id,
         after: { evaluationId: evaluation.id, reviewComment: request.reviewComment },
       })
-      return changeRequestView(db, request)
+      return changeRequestView(db, request, 'ADMIN')
     })
   }
 
@@ -428,7 +428,7 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
           (row) => (filter?.status === undefined || row.status === filter.status) && (inProject === null || inProject.has(row.evaluationId)),
         )
         .sort((a, b) => b.id - a.id)
-        .map((row) => changeRequestView(db, row))
+        .map((row) => changeRequestView(db, row, isAdminRole(me.role) ? 'ADMIN' : 'EVALUATOR'))
     },
 
     async createChangeRequest(evaluationId, reason) {
@@ -477,7 +477,7 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
           entityId: request.id,
           after: { evaluationId, evaluatorName: userName(db, projectEvaluator.userId), vendorName: vendorNameOf(db, projectVendor), reason: request.reason },
         })
-        return changeRequestView(db, request)
+        return changeRequestView(db, request, byAdmin ? 'ADMIN' : 'EVALUATOR')
       })
     },
 

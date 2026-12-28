@@ -125,7 +125,7 @@ export function NewChangeRequestModal({ projectId, requests, onClose }: NewChang
                     disabled={evaluatorId === ''}
                   />
                 </Field>
-                <Field label="요청 사유" required error={showErrors ? errors.reason : null}>
+                <Field label="요청 사유" required hint="평가위원에게도 보이므로 업체명은 적지 마세요." error={showErrors ? errors.reason : null}>
                   <Textarea
                     value={reason}
                     onChange={setReason}

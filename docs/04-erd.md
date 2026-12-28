@@ -378,7 +378,7 @@ erDiagram
 | id | INTEGER | PK | |
 | project_id | INTEGER | 필수, FK projects | |
 | vendor_id | INTEGER | 필수, FK vendors, (project_id, vendor_id) UNIQUE | |
-| order_no | INTEGER | 필수 | 평가 순서 |
+| order_no | INTEGER | 필수 | 평가 순서. 평가위원에게 보이는 A업체, B업체의 글자도 이 순서로 정하며 따로 저장하지 않는다. |
 | bid_price | INTEGER | | 입찰가격(원). 평가위원에게 내려보내지 않는다. |
 | manual_price_score | REAL | | 가격 방식이 직접 입력(`MANUAL`)일 때 입력한 가격점수 |
 | manual_price_basis | TEXT | | 직접 입력한 가격점수의 산정 근거. 직접 입력 방식이면 필수 |
@@ -393,7 +393,7 @@ erDiagram
 | project_vendor_id | INTEGER | 필수, FK project_vendors | |
 | doc_type | TEXT | 필수, `PROPOSAL` / `SUMMARY` / `PRICE` / `ETC` | 제안서 / 요약서 / 가격제안서 / 기타 |
 | evaluator_visible | INTEGER | 필수, 기본 1 | 평가위원 공개 여부. `PRICE`는 항상 0 |
-| original_name | TEXT | 필수 | 올린 파일의 원래 이름 |
+| original_name | TEXT | 필수 | 올린 파일의 원래 이름. 업체명을 가린 사업에서는 평가위원에게 내려보내지 않는다. |
 | stored_name | TEXT | 필수, UNIQUE | 서버에 저장한 이름(임의 문자열) |
 | file_size | INTEGER | 필수 | 바이트 |
 | mime_type | TEXT | 필수 | |

@@ -32,6 +32,7 @@ export default function GuidePage() {
             <li>
               참가업체 <strong>{view.vendors.length}곳</strong>을 업체마다 <strong>{leaves.length}개 항목</strong>(합계{' '}
               {formatNumber(view.qualMax)}점)으로 평가합니다. 업체는 오가며 평가할 수 있습니다.
+              {view.vendorsBlinded && ' 공정한 평가를 위해 업체명은 A업체, B업체처럼 가려서 보여드립니다.'}
             </li>
             <li>
               {mixed && <>항목에 따라 등급을 고르거나 점수를 직접 적습니다. 어느 쪽인지는 평가 화면의 항목마다 나와 있습니다. </>}

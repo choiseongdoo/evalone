@@ -84,7 +84,7 @@ function VendorsContent({ project, rows }: { project: Project; rows: ProjectVend
     const name = row.vendor.name
     const { confirmed: ok } = await confirm({
       title: '업체 복구',
-      message: `${name}${josa(name, '을를')} 다시 평가 대상에 넣습니다.\n제외 사유: ${row.projectVendor.excludeReason ?? '-'}\n\n이미 서약한 위원은 이 업체의 이해충돌을 확인하지 않았습니다. 필요하면 평가위원 탭에서 서약을 초기화하세요.`,
+      message: `${name}${josa(name, '을를')} 다시 평가 대상에 넣습니다.\n제외 사유: ${row.projectVendor.excludeReason ?? '-'}`,
       confirmLabel: '복구',
     })
     if (!ok) return
@@ -145,6 +145,7 @@ function VendorsContent({ project, rows }: { project: Project; rows: ProjectVend
       render: (row) => (
         <>
           {row.vendor.name}
+          {row.evaluatorLabel !== null && <span className="setup-sub">평가위원에게는 {row.evaluatorLabel}</span>}
           {row.projectVendor.status === 'EXCLUDED' && (
             <span className="setup-sub setup-sub--danger">제외 사유: {row.projectVendor.excludeReason ?? '-'}</span>
           )}
@@ -275,6 +276,12 @@ function VendorsContent({ project, rows }: { project: Project; rows: ProjectVend
           <p className="setup-reason">
             평가위원에게는 "공개"로 지정한 파일만 보입니다. 가격제안서는 공개할 수 없습니다. 파일을 열면 열람 기록이 남습니다.
           </p>
+          {rows.some((row) => row.evaluatorLabel !== null) && (
+            <Notice tone="info" title="평가위원에게는 업체명을 가립니다">
+              참가업체가 2곳 이상이면 평가위원 화면에는 업체명과 제안서의 파일 이름 대신 A업체, B업체로 나옵니다. 업체명은 이해충돌 확인서에서만 이름순으로 보여줍니다. 파일 안에 적힌 업체명과
+              로고는 가려지지 않으니, 공개할 제안서는 업체를 알아볼 수 있는 표시를 지운 파일로 올리세요.
+            </Notice>
+          )}
           {rows.map((row) => (
             <div
               key={row.projectVendor.id}

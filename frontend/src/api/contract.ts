@@ -341,6 +341,8 @@ export interface AdminProjectApi {
 export interface ProjectVendorView {
   projectVendor: ProjectVendor
   vendor: Vendor
+  /** 평가위원 화면에 업체명 대신 나오는 이름(A업체 …). 참가업체가 1곳이라 가리지 않으면 null */
+  evaluatorLabel: string | null
   proposals: Proposal[]
 }
 
@@ -403,7 +405,8 @@ export interface AdminParticipantApi {
   setProposalVisibility(proposalId: Id, evaluatorVisible: boolean): Promise<Proposal>
   /**
    * 제안서 파일을 연다. 관리자와 평가위원이 함께 쓰며, 평가위원은 배정된 사업의
-   * 공개 파일만 열 수 있다. 열람을 기록한다. 돌려주는 URL은 새 창에서 열 수 있는 주소다.
+   * 공개 파일만 열 수 있다. 업체명을 가리는 사업이면 평가위원에게는 fileName도 가린 이름으로 준다.
+   * 열람을 기록한다. 돌려주는 URL은 새 창에서 열 수 있는 주소다.
    */
   openProposal(proposalId: Id): Promise<{ url: string; fileName: string; mimeType: string }>
 
@@ -566,6 +569,7 @@ export interface ChangeRequestView {
   projectName: string
   projectStatus: ProjectStatus
   evaluatorName: string
+  /** 평가위원에게는 가린 이름(MyProjectView.vendorsBlinded) */
   vendorName: string
   requestedByName: string
   reviewedByName: string | null
@@ -695,6 +699,16 @@ export interface MyProjectView {
   pledgeTemplates: PledgeTemplate[]
   /** 내가 낸 유효한 서약 */
   pledges: Pledge[]
+  /**
+   * 참가업체가 2곳 이상(제외된 업체 포함)이면 true. 업체명 대신 평가 순서대로 A업체, B업체 …를 내려보낸다.
+   * vendors, changeRequests, 점검·오류 문구, 제안서 파일 이름에 모두 적용한다.
+   */
+  vendorsBlinded: boolean
+  /**
+   * 이해충돌 확인서에 보여줄 실제 업체명. 보안서약서를 내고 이해충돌 확인서를 내기 전에만 담고, 그 밖에는 빈 배열이다.
+   * 업체명을 가리는 사업에서도 담는다. A업체, B업체와의 짝을 알 수 없게 이름순이며, 제외된 업체도 넣는다.
+   */
+  conflictVendorNames: string[]
   /** 제외되지 않은 업체, 평가 순서대로. 제안서는 공개된 것만. */
   vendors: {
     projectVendorId: Id

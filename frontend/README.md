@@ -89,7 +89,7 @@ export PATH="/c/Program Files/nodejs:$PATH"            # Git Bash
 
 - 개시 전 점검 통과, 평가 개시, 평가위원 7명의 서약·평가·최종제출, 진행현황 7/7, 순위 1·2·3과 종합점수, 결과 확정 표시
 - 종합점수가 손으로 계산한 값(89.44 / 87.23 / 82.88)과 같은지. 평가위원이 넣는 등급은 시연 자료(`src/mock/seed.ts`의 `SAMPLE_GRADES`)와 같다. 시연 자료의 정량점수, 입찰가격, 가격 산식, 평가기준을 바꾸면 `e2e/smoke.mjs`의 `EXPECTED`도 고쳐야 한다.
-- 평가위원 화면의 HTML에 입찰가격 숫자와 다른 위원의 이름이 없는지
+- 평가위원 화면의 HTML에 입찰가격 숫자, 업체명, 다른 위원의 이름이 없는지(업체는 A업체, B업체로 나오고, 이해충돌 확인서에만 실제 업체명이 나온다)
 - 평가위원이 `/admin` 경로로 가면 되돌려지는지, 관리자용 API와 가격제안서 열기가 거부되는지
 - 최종제출 뒤 평가 화면에서 고칠 수 없고 점수 저장 요청이 거부되는지
 
@@ -110,7 +110,7 @@ export PATH="/c/Program Files/nodejs:$PATH"            # Git Bash
 
 | 위치 | 내용 |
 |---|---|
-| `src/domain/` | 도메인 타입(`types.ts`), 점수 집계(`scoring.ts`), 가격 산식 엔진(`priceFormula.ts`, `formula/`), 안내 메일의 문안과 규칙(`mailTemplate.ts`, `mailRules.ts`). React와 브라우저에 의존하지 않는다. 3단계에서 백엔드와 공유한다. |
+| `src/domain/` | 도메인 타입(`types.ts`), 점수 집계(`scoring.ts`), 가격 산식 엔진(`priceFormula.ts`, `formula/`), 안내 메일의 문안과 규칙(`mailTemplate.ts`, `mailRules.ts`), 평가위원에게 보일 업체 이름(`blindLabel.ts`). React와 브라우저에 의존하지 않는다. 3단계에서 백엔드와 공유한다. |
 | `src/api/contract.ts` | 화면이 쓰는 API 계약. 3단계의 HTTP API가 이 계약을 그대로 구현한다. |
 | `src/api/index.ts` | 화면이 import하는 진입점(`api`, 프로토타입 전용 `demo`). 3단계에서 이 파일만 HTTP 구현으로 바꾼다. |
 | `src/mock/` | 브라우저 안에서 도는 API 구현과 샘플 자료. 권한과 업무 규칙을 서버 대신 검사한다. |

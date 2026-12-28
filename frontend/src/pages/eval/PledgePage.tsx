@@ -84,7 +84,7 @@ interface PledgeFormProps {
 }
 
 function PledgeForm({ template, replaced, following, index, total, signerName, onSignerNameChange }: PledgeFormProps) {
-  const { projectId, setView, reload } = useEvalProject()
+  const { view, projectId, setView, reload } = useEvalProject()
   const { run, pending } = useRunAction()
   const confirm = useConfirm()
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -182,6 +182,22 @@ function PledgeForm({ template, replaced, following, index, total, signerName, o
         {isConflict && (
           <Card title="이해충돌 해당 여부">
             <div className="stack">
+              <div>
+                <p id="conflict-vendors">
+                  <strong>이 사업의 참가업체</strong>
+                </p>
+                <ul aria-labelledby="conflict-vendors">
+                  {view.conflictVendorNames.map((name, vendorIndex) => (
+                    <li key={vendorIndex}>{name}</li>
+                  ))}
+                </ul>
+                {view.vendorsBlinded && (
+                  <p className="text-muted">
+                    업체명은 이 확인서에서만 이름순으로 보여드립니다. 평가 화면에는 A업체, B업체처럼 가려서 나오며, 위 순서와는 관계가
+                    없습니다.
+                  </p>
+                )}
+              </div>
               <RadioGroup<ConflictChoice>
                 label="위 확인서의 내용에 해당하는 관계가 있습니까?"
                 value={choice}

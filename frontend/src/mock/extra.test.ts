@@ -170,7 +170,7 @@ describe('업체 제외', () => {
     expect((await admin.getProgress(PROJECT)).vendors).toHaveLength(2)
 
     const view = await submitted.getMyProject(PROJECT)
-    expect(view.vendors.map((row) => row.vendorName)).toEqual(['가나정보기술', '다라시스템즈'])
+    expect(view.vendors.map((row) => row.vendorName)).toEqual(['A업체', 'B업체'])
     expect(view.evaluations).toHaveLength(2)
     expect(view.step).toBe('DONE')
     await expectApiError(writing.saveOverallComment(PROJECT, 3, '제외된 업체'), 'NOT_FOUND')

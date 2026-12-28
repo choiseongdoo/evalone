@@ -21,6 +21,7 @@ import {
   projectCriteria,
   projectEvaluatorView,
   projectEvaluatorsOf,
+  evaluatorFileName,
   projectVendorView,
   projectVendorsOf,
   requireAdmin,
@@ -301,7 +302,8 @@ export function createParticipantApi(ctx: Ctx): AdminParticipantApi {
           }
           return { proposal: row, projectVendor, project }
         }
-        const { proposal: row, projectVendor, project } = isAdminRole(me.role) ? requireAdmin(ctx, db).proposal(proposalId) : findMine()
+        const byAdmin = isAdminRole(me.role)
+        const { proposal: row, projectVendor, project } = byAdmin ? requireAdmin(ctx, db).proposal(proposalId) : findMine()
         // 열람할 때마다 기록한다.
         audit(ctx, db, me, 'PROPOSAL_DOWNLOAD', {
           projectId: project.id,
@@ -309,14 +311,15 @@ export function createParticipantApi(ctx: Ctx): AdminParticipantApi {
           entityId: row.id,
           after: { vendorName: vendorNameOf(db, projectVendor), docType: row.docType, originalName: row.originalName },
         })
-        return clone(row)
+        return { ...clone(row), fileName: byAdmin ? row.originalName : evaluatorFileName(db, projectVendor, row) }
       })
-      const blob = (await ctx.files.get(found.storedName)) ?? regenerateSampleProposal(found.storedName)
+      // 샘플 제안서는 저장된 파일보다 새로 만든 본문을 쓴다. 예전에 만든 시연 자료의 파일에는 업체명이 적혀 있다.
+      const blob = regenerateSampleProposal(found.storedName) ?? (await ctx.files.get(found.storedName))
       if (blob === null) {
         fail('NOT_FOUND', '파일 본문을 찾을 수 없습니다. 이 브라우저에 저장된 파일이 지워진 것 같습니다. 파일을 다시 올려 주세요.')
       }
       const typed = blob.type === found.mimeType ? blob : new Blob([blob], { type: found.mimeType })
-      return { url: await ctx.toUrl(typed), fileName: found.originalName, mimeType: found.mimeType }
+      return { url: await ctx.toUrl(typed), fileName: found.fileName, mimeType: found.mimeType }
     },
 
     async listProjectEvaluators(projectId) {

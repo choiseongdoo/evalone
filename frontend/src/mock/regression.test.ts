@@ -51,7 +51,7 @@ describe('제외된 위원에게 내려보내는 것', () => {
     await evaluator.saveScore(PROJECT, own.evaluations[0].projectVendorId, leaf.id, { gradeLevelId: grade })
     await evaluator.submit(PROJECT)
     const before = await evaluator.listChangeRequests()
-    expect(before[0]).toMatchObject({ vendorName: '가나정보기술', changes: [{ criterionName: leaf.name }] })
+    expect(before[0]).toMatchObject({ vendorName: 'A업체', changes: [{ criterionName: leaf.name }] })
 
     await admin.excludeEvaluator(1, '이해충돌 확인')
     const view = await evaluator.getMyProject(PROJECT)
@@ -59,7 +59,7 @@ describe('제외된 위원에게 내려보내는 것', () => {
     for (const filter of [undefined, { projectId: PROJECT }, { status: 'COMPLETED' as const }]) {
       expect(await evaluator.listChangeRequests(filter)).toEqual([])
     }
-    expect(JSON.stringify([view, await evaluator.listMyProjects()])).not.toMatch(new RegExp(`가나정보기술|${leaf.name}`))
+    expect(JSON.stringify([view, await evaluator.listMyProjects()])).not.toMatch(new RegExp(`가나정보기술|A업체|${leaf.name}`))
     // 관리자가 보는 이력은 그대로다.
     expect(await admin.listChangeRequests({ projectId: PROJECT })).toHaveLength(1)
 

@@ -22,10 +22,11 @@ import type {
   ProjectVendorView,
   SessionUser,
 } from '../api/contract'
+import { BLIND_MIN_VENDORS, blindVendorLabel } from '../domain/blindLabel'
 import { computePriceScores, validatePriceFormula } from '../domain/priceFormula'
 import type { PriceResult } from '../domain/priceFormula'
 import { aggregate, criteriaTotals, gradeScoreOf, leafCriteria, sumScores } from '../domain/scoring'
-import { isAdminRole } from '../domain/types'
+import { isAdminRole, LABELS } from '../domain/types'
 import type {
   AggregateResult,
   AuditAction,
@@ -392,6 +393,50 @@ export function vendorNameOf(db: Db, projectVendor: ProjectVendor): string {
   return db.vendors.find((row) => row.id === projectVendor.vendorId)?.name ?? '(알 수 없음)'
 }
 
+/** 평가위원에게 업체명을 가리는 사업인지. 제외된 업체도 세어, 평가중에 업체를 제외해도 이름이 드러나지 않게 한다. */
+export function vendorsBlinded(db: Db, projectId: Id): boolean {
+  return projectVendorsOf(db, projectId).length >= BLIND_MIN_VENDORS
+}
+
+/**
+ * 평가위원에게 보여줄 업체 이름. 평가위원에게 내려보내는 값에는 vendorNameOf 대신 이것을 쓴다.
+ * 글자는 제외된 업체까지 넣은 평가 순서로 정하므로, 업체를 제외하거나 복구해도 바뀌지 않는다.
+ */
+export function evaluatorVendorName(db: Db, projectVendor: ProjectVendor): string {
+  if (!vendorsBlinded(db, projectVendor.projectId)) return vendorNameOf(db, projectVendor)
+  return blindVendorLabel(projectVendorsOf(db, projectVendor.projectId).findIndex((row) => row.id === projectVendor.id))
+}
+
+/**
+ * 이해충돌 확인서에 보여줄 실제 업체명. 확인서를 쓰는 동안(보안서약서를 낸 뒤, 확인서를 내기 전)에만 준다.
+ * 평가 순서가 아니라 이름순으로 주어 A업체, B업체와의 짝을 밝히지 않는다. 제외된 업체를 빼면 한 곳만 남았을 때
+ * 짝이 드러나고 복구한 업체의 확인이 빠지므로, 등록된 업체를 모두 넣는다.
+ */
+function conflictVendorNames(db: Db, project: Project, projectEvaluator: ProjectEvaluator): string[] {
+  if (project.status !== 'OPEN' || projectEvaluator.status !== 'ACTIVE') return []
+  const signed = new Set(validPledges(db, projectEvaluator.id).map((row) => row.pledgeType))
+  if (!signed.has('SECURITY') || signed.has('CONFLICT')) return []
+  return projectVendorsOf(db, project.id)
+    .map((row) => vendorNameOf(db, row))
+    .sort((a, b) => a.localeCompare(b, 'ko'))
+}
+
+/** 평가위원이 볼 수 있는 제안서 파일(가격제안서 제외) */
+function evaluatorProposals(db: Db, projectVendorId: Id): Proposal[] {
+  return db.proposals
+    .filter((row) => row.projectVendorId === projectVendorId && row.evaluatorVisible && row.docType !== 'PRICE')
+    .sort((a, b) => a.id - b.id)
+}
+
+/** 평가위원에게 보여줄 파일 이름. 올린 파일의 이름에는 업체명이 들어 있기 쉬우므로, 업체명을 가리는 사업에서는 새로 짓는다. */
+export function evaluatorFileName(db: Db, projectVendor: ProjectVendor, proposal: Proposal): string {
+  if (!vendorsBlinded(db, projectVendor.projectId)) return proposal.originalName
+  const sameType = evaluatorProposals(db, projectVendor.id).filter((row) => row.docType === proposal.docType)
+  const no = sameType.length > 1 ? `_${sameType.findIndex((row) => row.id === proposal.id) + 1}` : ''
+  const extension = /\.[A-Za-z0-9]{1,5}$/.exec(proposal.originalName)?.[0] ?? ''
+  return `${evaluatorVendorName(db, projectVendor)}_${LABELS.proposalDocType[proposal.docType]}${no}${extension}`
+}
+
 export function projectCriteria(db: Db, projectId: Id): Criterion[] {
   return db.criteria.filter((row) => row.projectId === projectId).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
 }
@@ -547,6 +592,7 @@ export function projectVendorView(db: Db, projectVendor: ProjectVendor): Project
   return {
     projectVendor: clone(projectVendor),
     vendor: clone(vendor),
+    evaluatorLabel: vendorsBlinded(db, projectVendor.projectId) ? evaluatorVendorName(db, projectVendor) : null,
     proposals: clone(db.proposals.filter((row) => row.projectVendorId === projectVendor.id).sort((a, b) => a.id - b.id)),
   }
 }
@@ -562,7 +608,8 @@ export function projectEvaluatorView(db: Db, projectEvaluator: ProjectEvaluator)
   }
 }
 
-export function changeRequestView(db: Db, request: ChangeRequest): ChangeRequestView {
+/** viewer가 평가위원이면 업체명을 가린다. */
+export function changeRequestView(db: Db, request: ChangeRequest, viewer: 'ADMIN' | 'EVALUATOR'): ChangeRequestView {
   const evaluation = db.evaluations.find((row) => row.id === request.evaluationId)
   const projectEvaluator = db.projectEvaluators.find((row) => row.id === evaluation?.projectEvaluatorId)
   const projectVendor = db.projectVendors.find((row) => row.id === evaluation?.projectVendorId)
@@ -574,7 +621,7 @@ export function changeRequestView(db: Db, request: ChangeRequest): ChangeRequest
     projectName: project.name,
     projectStatus: project.status,
     evaluatorName: userName(db, projectEvaluator.userId),
-    vendorName: vendorNameOf(db, projectVendor),
+    vendorName: viewer === 'EVALUATOR' ? evaluatorVendorName(db, projectVendor) : vendorNameOf(db, projectVendor),
     requestedByName: userName(db, request.requestedBy),
     reviewedByName: request.reviewedBy === null ? null : userName(db, request.reviewedBy),
     changes: db.scoreChanges
@@ -1008,7 +1055,7 @@ export function submitChecks(db: Db, project: Project, projectEvaluator: Project
   for (const vendor of activeVendors(db, project.id)) {
     const evaluation = findEvaluation(db, projectEvaluator.id, vendor.id)
     if (evaluation?.status === 'SUBMITTED') continue
-    const name = vendorNameOf(db, vendor)
+    const name = evaluatorVendorName(db, vendor)
     const filled = new Set(evaluation === undefined ? [] : scoresOf(db, evaluation.id).map((row) => row.criterionId))
     let complete = true
     for (const leaf of leaves) {
@@ -1064,6 +1111,7 @@ export function changeRequestsOf(db: Db, assignments: ProjectEvaluator[]): Chang
 /**
  * 평가위원이 한 사업에서 보는 전부. 본인의 평가만 담는다.
  * 입찰가격, 정량·가격 항목, 가격 산식, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
+ * 참가업체가 2곳 이상이면 업체명과 제안서의 원래 파일 이름도 넣지 않는다(이해충돌 확인서의 업체 목록만 예외).
  */
 export function myProjectView(db: Db, project: Project, projectEvaluator: ProjectEvaluator): MyProjectView {
   const step = evaluatorStep(db, project, projectEvaluator)
@@ -1094,22 +1142,21 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
     projectEvaluatorId: projectEvaluator.id,
     pledgeTemplates: clone(db.pledgeTemplates.filter((row) => row.isActive).sort((a, b) => a.id - b.id)),
     pledges: clone(validPledges(db, projectEvaluator.id)),
+    vendorsBlinded: vendorsBlinded(db, project.id),
+    conflictVendorNames: conflictVendorNames(db, project, projectEvaluator),
     vendors: vendors.map((vendor) => ({
       projectVendorId: vendor.id,
-      vendorName: vendorNameOf(db, vendor),
+      vendorName: evaluatorVendorName(db, vendor),
       orderNo: vendor.orderNo,
       // 서약을 마치기 전에는 제안서 목록을 내려보내지 않는다.
       proposals: pledged
-        ? db.proposals
-            .filter((row) => row.projectVendorId === vendor.id && row.evaluatorVisible && row.docType !== 'PRICE')
-            .sort((a, b) => a.id - b.id)
-            .map((row) => ({
-              id: row.id,
-              docType: row.docType,
-              originalName: row.originalName,
-              fileSize: row.fileSize,
-              mimeType: row.mimeType,
-            }))
+        ? evaluatorProposals(db, vendor.id).map((row) => ({
+            id: row.id,
+            docType: row.docType,
+            originalName: evaluatorFileName(db, vendor, row),
+            fileSize: row.fileSize,
+            mimeType: row.mimeType,
+          }))
         : [],
     })),
     criteria: clone(criteria),
@@ -1121,6 +1168,6 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
     })),
     changeRequests: changeRequestsOf(db, [projectEvaluator])
       .sort((a, b) => b.id - a.id)
-      .map((row) => changeRequestView(db, row)),
+      .map((row) => changeRequestView(db, row, 'EVALUATOR')),
   }
 }

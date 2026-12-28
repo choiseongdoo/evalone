@@ -86,7 +86,7 @@ function toNumber(text) {
 // ---------------------------------------------------------------------------
 
 /** 평가위원 화면의 HTML에 입찰가격 숫자와 다른 위원의 이름이 없는지 본다. */
-async function assertNoLeak(page, screen, me, secrets) {
+async function assertNoLeak(page, screen, me, secrets, { vendorNamesShown = false } = {}) {
   const html = await page.content()
   const digits = html.replace(/,/g, '')
   for (const price of secrets.bidPrices) {
@@ -98,6 +98,9 @@ async function assertNoLeak(page, screen, me, secrets) {
     if (other !== me.name && html.includes(other)) {
       throw new Error(`확인 실패: ${me.name}의 ${screen} 화면 HTML에 다른 위원의 이름 "${other}"이(가) 들어 있습니다.`)
     }
+  }
+  for (const name of vendorNamesShown ? [] : secrets.vendorNames) {
+    if (html.includes(name)) throw new Error(`확인 실패: ${me.name}의 ${screen} 화면 HTML에 업체명 "${name}"이(가) 들어 있습니다.`)
   }
   checkCount += 1
 }
@@ -140,7 +143,10 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
   await assertNoLeak(page, '서약(보안서약서)', me, secrets)
   await signPledge(page, me, { conflict: false })
   await page.getByRole('heading', { name: /서약서 2 \/ 2/ }).waitFor()
-  await assertNoLeak(page, '서약(이해충돌 확인서)', me, secrets)
+  await assertNoLeak(page, '서약(이해충돌 확인서)', me, secrets, { vendorNamesShown: true })
+  const conflictNames = await page.getByRole('list', { name: '이 사업의 참가업체' }).getByRole('listitem').allInnerTexts()
+  const sortedNames = [...secrets.vendorNames].sort((a, b) => a.localeCompare(b, 'ko'))
+  check(conflictNames.join() === sortedNames.join(), '이해충돌 확인서에는 실제 업체명이 이름순으로 나옴', conflictNames.join())
   await signPledge(page, me, { conflict: true })
   await page.waitForURL(/\/guide$/)
   ok('보안서약서와 이해충돌 확인서 제출, 안내·제안서 화면으로 이동')
@@ -150,6 +156,8 @@ async function runEvaluator(browser, baseUrl, storage, index, secrets) {
   await page.getByRole('heading', { name: '평가 방법 안내' }).waitFor()
   await assertNoLeak(page, '안내·제안서', me, secrets)
   check((await page.getByText('가격제안서').count()) === 0, '안내·제안서 화면에 가격제안서가 없음')
+  const vendorLists = await page.locator('.eval-proposals').evaluateAll((lists) => lists.map((list) => list.getAttribute('aria-label')))
+  check(vendorLists.join(',') === 'A업체 제안서,B업체 제안서,C업체 제안서', '업체명 대신 A업체, B업체, C업체로 나옴', vendorLists.join(','))
   // 공개된 제안서는 새 창으로 열린다.
   const popupPromise = page.waitForEvent('popup')
   await page.getByRole('button', { name: /보기/ }).first().click()
@@ -338,13 +346,17 @@ async function scenario(browser, baseUrl) {
     JSON.stringify(assigned),
   )
   // 가격제안서 파일의 번호(평가위원이 열 수 없어야 한다)
-  const priceProposalIds = await page.evaluate(async (id) => {
+  const { priceProposalIds, vendorNames } = await page.evaluate(async (id) => {
     const { api } = await import('/src/api/index.ts')
     const vendors = await api.listProjectVendors(id)
-    return vendors.flatMap((vendor) => vendor.proposals.filter((proposal) => proposal.docType === 'PRICE').map((proposal) => proposal.id))
+    return {
+      priceProposalIds: vendors.flatMap((vendor) => vendor.proposals.filter((proposal) => proposal.docType === 'PRICE').map((proposal) => proposal.id)),
+      vendorNames: vendors.map((row) => row.vendor.name),
+    }
   }, projectId)
+  check(vendorNames.length === 3, '업체명 3곳을 읽음(평가위원 화면에 나오면 안 되는 값)', JSON.stringify(vendorNames))
   check(priceProposalIds.length === 3, '업체마다 가격제안서가 1건씩 올라가 있음', JSON.stringify(priceProposalIds))
-  const secrets = { bidPrices, priceProposalIds, evaluatorNames: EVALUATORS.map((evaluator) => evaluator.name) }
+  const secrets = { bidPrices, priceProposalIds, vendorNames, evaluatorNames: EVALUATORS.map((evaluator) => evaluator.name) }
 
   step('평가 개시')
   await page.getByRole('link', { name: '기본정보', exact: true }).click()

@@ -82,6 +82,8 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
     projectEvaluatorId: 3,
     pledgeTemplates: [],
     pledges: [],
+    vendorsBlinded: true,
+    conflictVendorNames: [],
     vendors: [
       { projectVendorId: 11, vendorName: '가 업체', orderNo: 1, proposals: [] },
       { projectVendorId: 12, vendorName: '나 업체', orderNo: 2, proposals: [] },
