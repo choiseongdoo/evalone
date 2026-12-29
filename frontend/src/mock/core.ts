@@ -642,6 +642,14 @@ export function changeRequestView(db: Db, request: ChangeRequest, viewer: 'ADMIN
   }
 }
 
+/** 담당 부서가 이 업체에 입력한 정량 점수. 평가위원에게도 보내므로 산정 근거와 입력한 사람은 뺀다. */
+function quantScoresOf(db: Db, quantCriteria: Criterion[], projectVendorId: Id): { projectVendorId: Id; criterionId: Id; score: number }[] {
+  return leafCriteria(quantCriteria).flatMap((leaf) => {
+    const row = db.quantScores.find((item) => item.projectVendorId === projectVendorId && item.criterionId === leaf.id)
+    return row === undefined ? [] : [{ projectVendorId, criterionId: leaf.id, score: row.score }]
+  })
+}
+
 /** 제출된 평가표 한 장(관리자용). 확정된 사업이면 이름과 소속은 확정 시점의 값이다. */
 export function evaluationSheet(db: Db, project: Project, evaluation: Evaluation): EvaluationSheet {
   const parties = confirmedExtraOf(db, project) ?? projectParties(db, project)
@@ -650,6 +658,10 @@ export function evaluationSheet(db: Db, project: Project, evaluation: Evaluation
   const criteria = projectCriteria(db, project.id).filter((row) => row.evalType === 'QUAL')
   const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
   const scores = scoresOf(db, evaluation.id).filter((row) => leafIds.has(row.criterionId))
+  const quantCriteria = projectCriteria(db, project.id).filter((row) => row.evalType === 'QUANT')
+  const quantScores = quantScoresOf(db, quantCriteria, evaluation.projectVendorId).map(({ criterionId, score }) => ({ criterionId, score }))
+  const qualTotal = sumScores(scores.map((row) => row.score))
+  const quantTotal = sumScores(quantScores.map((row) => row.score))
   return {
     project: clone(project),
     evaluation: clone(evaluation),
@@ -657,11 +669,15 @@ export function evaluationSheet(db: Db, project: Project, evaluation: Evaluation
     evaluatorAffiliation: evaluator?.affiliation ?? null,
     vendorName: vendor?.vendorName ?? '(알 수 없음)',
     criteria: clone(criteria),
-    quantCriteria: clone(projectCriteria(db, project.id).filter((row) => row.evalType === 'QUANT')),
+    quantCriteria: clone(quantCriteria),
+    quantScores,
     gradeLevels: clone(projectGradeLevels(db, project.id)),
     scores: clone(scores),
-    total: sumScores(scores.map((row) => row.score)),
+    qualTotal,
+    quantTotal,
+    total: sumScores([qualTotal, quantTotal]),
     qualMax: criteriaTotals(criteria).qual,
+    quantMax: criteriaTotals(quantCriteria).quant,
   }
 }
 
@@ -1127,7 +1143,7 @@ export function pendingResetAt(db: Db, projectEvaluator: ProjectEvaluator): stri
 
 /**
  * 평가위원이 한 사업에서 보는 전부. 본인의 평가만 담는다.
- * 입찰가격, 가격 항목, 가격 산식, 정량점수, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
+ * 입찰가격, 가격 항목, 가격 산식, 정량점수의 산정 근거, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
  * 참가업체가 2곳 이상이면 업체명과 제안서의 원래 파일 이름도 넣지 않는다(이해충돌 확인서의 업체 목록만 예외).
  */
 export function myProjectView(db: Db, project: Project, projectEvaluator: ProjectEvaluator): MyProjectView {
@@ -1139,6 +1155,7 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
   const vendorIds = new Set(vendors.map((row) => row.id))
   const allCriteria = hidden ? [] : projectCriteria(db, project.id)
   const criteria = allCriteria.filter((row) => row.evalType === 'QUAL')
+  const quantCriteria = allCriteria.filter((row) => row.evalType === 'QUANT')
   const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
   const evaluations = db.evaluations
     .filter((row) => row.projectEvaluatorId === projectEvaluator.id && vendorIds.has(row.projectVendorId) && !isUntouched(row))
@@ -1180,9 +1197,11 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
     })),
     criteria: clone(criteria),
     // 가격 항목은 있다는 사실도 내려보내지 않는다.
-    quantCriteria: clone(allCriteria.filter((row) => row.evalType === 'QUANT')),
+    quantCriteria: clone(quantCriteria),
+    quantScores: pledged ? vendors.flatMap((vendor) => quantScoresOf(db, quantCriteria, vendor.id)) : [],
     gradeLevels: hidden ? [] : clone(projectGradeLevels(db, project.id)),
     qualMax: criteriaTotals(criteria).qual,
+    quantMax: criteriaTotals(quantCriteria).quant,
     evaluations: evaluations.map((row) => ({
       ...clone(row),
       scores: clone(scoresOf(db, row.id).filter((score) => leafIds.has(score.criterionId))),

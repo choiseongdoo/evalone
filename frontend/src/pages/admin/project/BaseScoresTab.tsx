@@ -27,7 +27,8 @@ export default function BaseScoresTab() {
               </Notice>
             ) : (
               <Notice tone="info">
-                정량점수와 입찰가격은 관리자가 입력하며 평가위원에게는 보이지 않습니다. 구역마다 따로 저장합니다.
+                정량점수는 저장하면 평가위원의 평가표와 합계에 바로 나옵니다. 정량점수의 산정 근거와 입찰가격은 평가위원에게 보이지 않습니다. 구역마다 따로
+                저장합니다.
               </Notice>
             )}
             <QuantScoresCard view={view} locked={locked} />

@@ -206,16 +206,29 @@ describe('평가표', () => {
     const table = tables(first)[0]
     const total = table.rows.at(-1)
     expect(total?.bold).toBe(true)
-    expect(cellText(total?.cells[0] ?? null)).toBe('정성 합계')
+    expect(cellText(total?.cells[0] ?? null)).toBe('합계')
     const scoreIndex = headers(table).indexOf('점수')
-    expect(total?.cells[scoreIndex]).toEqual({ kind: 'number', value: sheets[0].total })
+    expect(table.rows.slice(-3).map((row) => [cellText(row.cells[0]), row.cells[2], row.cells[scoreIndex]])).toEqual([
+      ['정성 소계', { kind: 'number', value: 70 }, { kind: 'number', value: 65.5 }],
+      ['정량 소계', { kind: 'number', value: 10 }, { kind: 'number', value: 9.5 }],
+      ['합계', { kind: 'number', value: 80 }, { kind: 'number', value: 75 }],
+    ])
+    expect(sheets[0].total).toBe(75)
     // 부문 칸이 합쳐져도 항목 행 수는 최하위 정성 항목과 정량 항목을 더한 수와 같다.
     const quant = leafCriteria(sheets[0].quantCriteria)
     expect(quant.length).toBeGreaterThan(0)
-    expect(table.rows.length - 1).toBe(sheets[0].scores.length + quant.length)
-    // 정량 항목은 항목과 배점만 싣고, 가격 항목은 싣지 않는다.
+    expect(table.rows.length - 3).toBe(sheets[0].scores.length + quant.length)
+    // 정량 항목은 담당 부서가 입력한 점수를 싣고, 가격 항목은 싣지 않는다.
     const texts = table.rows.map((row) => row.cells.map(cellText).join('|'))
-    for (const leaf of quant) expect(texts.some((text) => text.includes(leaf.name) && text.endsWith('-|정량평가(담당 부서 평가)'))).toBe(true)
+    for (const leaf of quant) {
+      const score = sheets[0].quantScores.find((row) => row.criterionId === leaf.id)!.score
+      expect(texts.some((text) => text.includes(leaf.name) && text.endsWith(`-|${score}|정량평가(담당 부서 평가)`))).toBe(true)
+    }
+    expect(JSON.stringify(first)).not.toContain('미입력')
+    // 담당 부서가 아직 입력하지 않은 항목은 0점으로 보이지 않게 하고, 합계에 없다고 알린다.
+    const missing = JSON.stringify(buildEvaluationSheetPages([{ ...sheets[0], quantScores: [] }], stamp)[0])
+    expect(missing).toContain('"미입력"')
+    expect(missing).toContain('합계에 들어 있지 않습니다')
     expect(texts.join()).not.toContain('가격')
   })
 
@@ -338,10 +351,10 @@ describe('문항별 입력 방식', () => {
     const rows = rowTexts(table)
     expect(rows[directIndex][gradeIndex]).toBe('-')
     expect(rows[directIndex][scoreIndex]).toBe('7.25')
-    // 정성 문항 아래에는 정량 항목(점수 없음)과 합계 줄이 온다.
+    // 정성 문항 아래에는 정량 항목과 소계 2줄, 합계 줄이 온다.
     const quantCount = sheet.quantCriteria.filter((item) => item.parentId !== null).length
     expect(quantCount).toBeGreaterThan(0)
-    const others = rows.slice(0, -1 - quantCount).filter((_, index) => index !== directIndex)
+    const others = rows.slice(0, -3 - quantCount).filter((_, index) => index !== directIndex)
     expect(others.length).toBeGreaterThan(0)
     expect(others.every((row) => row[gradeIndex] === sheet.gradeLevels[1].label)).toBe(true)
   })

@@ -24,6 +24,7 @@ import {
   progressState,
   unsettledReason,
   vendorProgressList,
+  vendorQuant,
 } from '../../features/eval/model'
 import type { ItemValue, VendorProgress } from '../../features/eval/model'
 import { ProposalButtons } from '../../features/eval/ProposalButtons'
@@ -201,6 +202,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   const unsettled = leaves.filter(isUnsettled)
   const filled = leaves.filter((leaf) => scoreOf(leaf) !== null).length
   const sum = sumScores(leaves.map((leaf) => scoreOf(leaf) ?? 0))
+  const quant = vendorQuant(view, projectVendorId)
   const hasOverall = !isBlank(overall)
 
   const progressList: VendorProgress[] = vendorProgressList(view).map((row) =>
@@ -407,7 +409,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
           </Card>
         ))}
 
-        <QuantCriteriaCard criteria={view.quantCriteria} />
+        <QuantCriteriaCard criteria={view.quantCriteria} quant={quant} />
 
         <Card title={commentRequired ? '종합의견(필수)' : '종합의견(선택)'} headingLevel={3}>
           <div id={OVERALL_ANCHOR} className="eval-overall">
@@ -434,7 +436,9 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
         info={
           <div className="eval-bar-info">
             <span className="eval-bar-info__main">
-              입력 {filled} / {leaves.length} 항목 · 합계 {formatNumber(sum)} / {formatNumber(view.qualMax)}점
+              입력 {filled} / {leaves.length} 항목 · 합계 {formatNumber(sumScores([sum, quant.sum]))} /{' '}
+              {formatNumber(sumScores([view.qualMax, view.quantMax]))}점
+              {view.quantCriteria.length > 0 && ` (정성 ${formatNumber(sum)} + 정량 ${formatNumber(quant.sum)})`}
             </span>
             <span className="eval-bar-info__reason">{saveText}</span>
           </div>

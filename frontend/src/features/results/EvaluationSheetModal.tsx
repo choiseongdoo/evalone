@@ -66,6 +66,16 @@ export function EvaluationSheetBody({ sheet }: { sheet: EvaluationSheet }) {
   const { evaluation } = sheet
   const groups = groupCriteria(sheet.criteria)
   const quantLeaves = groupCriteria(sheet.quantCriteria).flatMap((group) => group.leaves.map((leaf) => ({ leaf, parent: group.parent })))
+  const quantScores = new Map(sheet.quantScores.map((row) => [row.criterionId, row.score]))
+  const totals = [
+    ...(quantLeaves.length > 0
+      ? [
+          { label: '정성 소계', max: sheet.qualMax, score: sheet.qualTotal },
+          { label: '정량 소계', max: sheet.quantMax, score: sheet.quantTotal },
+        ]
+      : []),
+    { label: '합계', max: sumClean([sheet.qualMax, sheet.quantMax]), score: sheet.total },
+  ]
   const scoreByCriterion = new Map(sheet.scores.map((score) => [score.criterionId, score]))
   const gradeLabel = new Map(sheet.gradeLevels.map((grade) => [grade.id, grade.label]))
   // 입력 방식은 문항마다 다르다. 등급을 고르는 문항이 하나라도 있으면 등급 열을 두고, 직접 입력 문항은 "-"로 둔다.
@@ -160,22 +170,25 @@ export function EvaluationSheetBody({ sheet }: { sheet: EvaluationSheet }) {
                 </th>
                 <td className="is-right">{formatNumber(leaf.maxScore)}</td>
                 {byGrade && <td className="is-center">-</td>}
-                <td className="is-right">-</td>
+                <td className="is-right">{quantScores.has(leaf.id) ? formatNumber(quantScores.get(leaf.id)) : '미입력'}</td>
                 <td>정량평가(담당 부서 평가)</td>
               </tr>
             ))}
           </tbody>
           <tfoot>
-            <tr>
-              <td>{quantLeaves.length > 0 ? '정성 합계' : '합계'}</td>
-              <td className="is-right">{formatNumber(sheet.qualMax)}</td>
-              {byGrade && <td />}
-              <td className="is-right">{formatNumber(sheet.total)}</td>
-              <td />
-            </tr>
+            {totals.map((row) => (
+              <tr key={row.label}>
+                <td>{row.label}</td>
+                <td className="is-right">{formatNumber(row.max)}</td>
+                {byGrade && <td />}
+                <td className="is-right">{formatNumber(row.score)}</td>
+                <td />
+              </tr>
+            ))}
           </tfoot>
         </table>
       </TableScroll>
+      {quantScores.size < quantLeaves.length && <p className="text-muted">아직 입력하지 않은 정량 항목은 합계에 들어 있지 않습니다.</p>}
 
       <div>
         <div className="text-bold">종합의견</div>

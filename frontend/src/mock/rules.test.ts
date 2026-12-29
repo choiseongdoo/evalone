@@ -57,7 +57,7 @@ describe('평가위원은 본인 평가만 본다', () => {
     await expectApiError(evaluator.confirmResults(PROJECT), 'FORBIDDEN')
   })
 
-  it('평가위원용 응답에는 입찰가격, 가격 항목, 정량점수, 가격 산식, 다른 위원의 정보, 비공개 제안서가 없다', async () => {
+  it('평가위원용 응답에는 입찰가격, 가격 항목, 정량점수의 산정 근거, 가격 산식, 다른 위원의 정보, 비공개 제안서가 없다', async () => {
     const browser = await openBrowser('IN_PROGRESS')
     const evaluator = await browser.as('eval1')
     const view = await evaluator.getMyProject(PROJECT)
@@ -69,10 +69,19 @@ describe('평가위원은 본인 평가만 본다', () => {
       expect(text).not.toContain(forbidden)
     }
     // 가격 항목, 정량점수의 산정 근거, 다른 위원의 이름
-    for (const forbidden of ['입찰가격', 'PRICE', 'quantScore', 'basis', '평가위원2', '평가위원6']) {
+    for (const forbidden of ['입찰가격', 'PRICE', 'basis', 'enteredBy', '평가위원2', '평가위원6']) {
       expect(text).not.toContain(forbidden)
     }
-    // 정량 항목은 항목과 배점만 보인다.
+    // 정량 점수는 담당 부서가 입력한 값 그대로이고, 서약을 마치기 전에는 보내지 않는다.
+    const base = await (await browser.as('admin1')).getBaseScores(PROJECT)
+    expect(view.quantScores).toHaveLength(6)
+    for (const vendor of base.vendors) {
+      for (const row of vendor.quantScores) {
+        expect(view.quantScores).toContainEqual({ projectVendorId: row.projectVendorId, criterionId: row.criterionId, score: row.score })
+      }
+    }
+    expect(view.quantMax).toBe(10)
+    expect(await (await browser.as('eval7')).getMyProject(PROJECT)).toMatchObject({ step: 'PLEDGE', quantScores: [] })
     expect(view.quantCriteria.map((row) => row.name)).toEqual(expect.arrayContaining(['경영 상태', '유사 사업 실적']))
     expect(view.quantCriteria.every((row) => row.evalType === 'QUANT')).toBe(true)
     expect(view.criteria.length).toBeGreaterThan(0)
@@ -280,7 +289,7 @@ describe('재평가와 점수 변경', () => {
     // 다시 잠긴다.
     await expectApiError(evaluator.saveScore(PROJECT, VENDOR_A, criterion('사업 이해도'), { gradeLevelId: grade('수') }), 'CONFLICT')
     // 제출된 평가표에 바뀐 점수가 반영되어 있다(65.5 - 2 = 63.5).
-    expect((await admin.getEvaluationSheet(target.id)).total).toBe(63.5)
+    expect((await admin.getEvaluationSheet(target.id)).qualTotal).toBe(63.5)
 
     const actions = (await admin.listAuditLogs({ projectId: PROJECT })).map((row) => row.action)
     expect(actions).toEqual(expect.arrayContaining(['CHANGE_REQUEST_CREATE', 'CHANGE_REQUEST_APPROVE', 'EVALUATION_RESUBMIT']))
@@ -835,7 +844,7 @@ describe('제출 전 점수 비공개', () => {
 
     // 제출된 평가표는 볼 수 있다.
     const sheet = await admin.getEvaluationSheet(results.evaluationIndex[0].evaluationId)
-    expect(sheet).toMatchObject({ evaluatorName: '평가위원1', vendorName: '가나정보기술', total: 65.5, qualMax: 70 })
+    expect(sheet).toMatchObject({ evaluatorName: '평가위원1', vendorName: '가나정보기술', qualTotal: 65.5, qualMax: 70 })
     expect(sheet.scores).toHaveLength(8)
     expect(sheet.criteria.every((row) => row.evalType === 'QUAL')).toBe(true)
   })

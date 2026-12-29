@@ -1,6 +1,6 @@
 /**
  * E-06 완료: 제출 완료 안내와 제출 시각, 읽기 전용 내 평가표, [내 평가표 출력], 변경 요청으로 가는 길.
- * 평가표에는 내가 입력한 점수와 의견만 있다. 출력한 사실은 인쇄 창을 열기 직전에 기록한다.
+ * 평가표에는 내가 입력한 점수와 의견, 담당 부서가 입력한 정량 점수가 있다. 출력한 사실은 인쇄 창을 열기 직전에 기록한다.
  */
 import { api } from '../../api'
 import { useAuth, paths } from '../../app'
@@ -50,7 +50,9 @@ export default function DonePage() {
 
         <div className="eval-intro no-print">
           <h2 className="eval-intro__title">내 평가표</h2>
-          <p>내가 제출한 점수와 의견입니다. 아래의 [내 평가표 출력]으로 인쇄하거나 PDF로 저장할 수 있습니다.</p>
+          <p>
+            내가 제출한 점수와 의견입니다.{view.quantCriteria.length > 0 && ' 정량평가는 담당 부서가 입력한 점수이며 합계에 들어 있습니다.'} 아래의 [내 평가표 출력]으로 인쇄하거나 PDF로 저장할 수 있습니다.
+          </p>
         </div>
 
         {view.vendors.map((vendor, index) => (

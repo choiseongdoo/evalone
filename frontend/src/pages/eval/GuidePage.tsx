@@ -39,7 +39,7 @@ export default function GuidePage() {
             {quantLeaves.length > 0 && (
               <li>
                 정량평가 {quantLeaves.length}개 항목({formatNumber(sumScores(quantLeaves.map((leaf) => leaf.maxScore ?? 0)))}점)은 담당 부서가
-                평가합니다. 평가표에 항목과 배점만 보이며, 입력하지 않으셔도 됩니다.
+                평가합니다. 담당 부서가 입력한 점수가 평가표와 합계에 자동으로 들어가므로 입력하지 않으셔도 됩니다.
               </li>
             )}
             <li>

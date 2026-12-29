@@ -11,6 +11,7 @@ import '../../features/eval/eval.css'
 import { MissingList } from '../../features/eval/MissingList'
 import {
   OVERALL_ANCHOR,
+  QUANT_MISSING_NOTE,
   buildSections,
   criterionAnchor,
   gradeLabelOf,
@@ -18,8 +19,10 @@ import {
   isBlank,
   leavesOf,
   vendorProgressList,
+  vendorQuant,
 } from '../../features/eval/model'
 import type { VendorProgress } from '../../features/eval/model'
+import { sumScores } from '../../domain/scoring'
 import type { Criterion } from '../../domain/types'
 import { useApiQuery, useRunAction } from '../../hooks'
 import { Badge, BottomBar, Button, Card, Checkbox, Notice, TableScroll, cx, formatNumber, useConfirm } from '../../ui'
@@ -33,7 +36,7 @@ export default function ReviewPage() {
   const sections = useMemo(() => buildSections(view.criteria), [view.criteria])
   const leaves = useMemo(() => leavesOf(sections), [sections])
   const quantSections = useMemo(() => buildSections(view.quantCriteria), [view.quantCriteria])
-  const vendors = vendorProgressList(view)
+  const vendors = vendorProgressList(view).map((vendor) => ({ ...vendor, quant: vendorQuant(view, vendor.projectVendorId) }))
   const reevaluating = view.step === 'REEVALUATE'
   const targets = vendors.filter((vendor) => vendor.editable)
 
@@ -203,30 +206,38 @@ export default function ReviewPage() {
                 )}
                 {section.leaves.map((leaf) => (
                   <tr key={leaf.id}>
-                    <th scope="row">{leaf.name}</th>
+                    <th scope="row">
+                      {leaf.name}
+                      <span className="eval-quant__description">정량평가(담당 부서 평가)</span>
+                    </th>
                     <td className="is-right">{formatNumber(leaf.maxScore ?? 0)}</td>
-                    {vendors.length > 0 && (
-                      <td colSpan={vendors.length} className="is-center text-muted">
-                        정량평가(담당 부서 평가)
+                    {vendors.map((vendor) => (
+                      <td key={vendor.projectVendorId} className="is-center">
+                        {vendor.quant.scores.has(leaf.id) ? (
+                          formatNumber(vendor.quant.scores.get(leaf.id))
+                        ) : (
+                          <span className="text-muted">담당 부서 미입력</span>
+                        )}
                       </td>
-                    )}
+                    ))}
                   </tr>
                 ))}
               </tbody>
             ))}
             <tfoot>
               <tr>
-                <th scope="row">{quantSections.length > 0 ? '정성 합계' : '합계'}</th>
-                <td className="is-right">{formatNumber(view.qualMax)}</td>
+                <th scope="row">합계</th>
+                <td className="is-right">{formatNumber(sumScores([view.qualMax, view.quantMax]))}</td>
                 {vendors.map((vendor) => (
                   <td key={vendor.projectVendorId} className="is-center">
-                    {vendor.filled >= leaves.length && leaves.length > 0 ? formatNumber(vendor.sum) : '-'}
+                    {vendor.filled >= leaves.length && leaves.length > 0 ? formatNumber(sumScores([vendor.sum, vendor.quant.sum])) : '-'}
                   </td>
                 ))}
               </tr>
             </tfoot>
           </table>
         </TableScroll>
+        {vendors.some((vendor) => vendor.quant.missing > 0) && <p className="text-muted">{QUANT_MISSING_NOTE}</p>}
 
         {!checked && checks.error && (
           <Notice tone="danger" title="빠진 곳을 확인하지 못했습니다." actions={<Button onClick={() => void reloadChecks()}>다시 확인</Button>}>

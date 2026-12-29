@@ -52,7 +52,7 @@ describe('게시 중지와 시작', () => {
     expect(await admin.setPublished(PROJECT, false, '파일 확인')).toMatchObject({ status: 'OPEN', isPublished: false })
 
     const stopped = await writing.getMyProject(PROJECT)
-    expect(stopped).toMatchObject({ step: 'SUSPENDED', vendors: [], criteria: [], quantCriteria: [], gradeLevels: [], evaluations: [], changeRequests: [] })
+    expect(stopped).toMatchObject({ step: 'SUSPENDED', vendors: [], criteria: [], quantCriteria: [], quantScores: [], gradeLevels: [], evaluations: [], changeRequests: [] })
     expect(JSON.stringify(stopped)).not.toContain('파일 확인')
     expect((await writing.listMyProjects())[0]).toMatchObject({ step: 'SUSPENDED', vendorCount: 0 })
     expect(await submitted.listChangeRequests()).toEqual([])

@@ -465,10 +465,10 @@ async function publishAndReset(browser, baseUrl) {
   await login(writer, 'eval6')
   await writer.waitForURL(/\/vendors\/\d+$/)
   await writer.locator('.eval-item').first().waitFor()
-  const quantTable = writer.getByRole('table', { name: '정량평가 항목과 배점' })
+  const quantTable = writer.getByRole('table', { name: '정량평가 항목과 점수' })
   check(
     (await quantTable.locator('tbody tr').count()) > 0 && (await quantTable.locator('input, textarea').count()) === 0,
-    '평가 화면에 정량평가 항목과 배점이 읽기 전용으로 나옴',
+    '평가 화면에 정량평가 항목과 점수가 읽기 전용으로 나옴',
   )
   const checkedBefore = await writer.locator('.eval-item input:checked').count()
 
@@ -488,7 +488,8 @@ async function publishAndReset(browser, baseUrl) {
   await login(submitted, 'eval1')
   await submitted.waitForURL(/\/done$/)
   await submitted.getByText('정량평가(담당 부서 평가)').first().waitFor()
-  ok('제출한 평가표에도 정량평가 항목이 나옴')
+  const totalRow = submitted.locator('.eval-sheet__table').first().locator('tfoot tr').last()
+  check((await totalRow.innerText()).replace(/\s+/g, ' ').trim() === '합계 80 75', '제출한 평가표의 합계가 정성 65.5 + 정량 9.5 = 75점', await totalRow.innerText())
   await admin.getByRole('button', { name: '평가위원1 위원의 평가 초기화' }).click()
   await confirmDialog(admin, '평가 초기화', '평가 초기화', '다른 업체의 제안서를 보고 평가함')
   await admin.getByText('제출 4 / 7명').waitFor()

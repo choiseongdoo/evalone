@@ -6,7 +6,7 @@ import type { MyProjectView } from '../../api'
 import { sumScores } from '../../domain/scoring'
 import type { Id } from '../../domain/types'
 import { Card, TableScroll, cx, formatDateTimeLong, formatNumber } from '../../ui'
-import { buildSections, gradeLabelOf, isBlank, isGradeItem, leavesOf } from './model'
+import { QUANT_MISSING_NOTE, buildSections, gradeLabelOf, isBlank, isGradeItem, leavesOf, vendorQuant } from './model'
 
 export interface ScoreSheetProps {
   view: MyProjectView
@@ -26,7 +26,17 @@ export function ScoreSheet({ view, projectVendorId, evaluatorName, pageBreak = f
   const byGrade = leavesOf(sections).some(isGradeItem)
   const columns = byGrade ? 5 : 4
   const scores = evaluation?.scores ?? []
-  const total = sumScores(scores.map((score) => score.score))
+  const qualTotal = sumScores(scores.map((score) => score.score))
+  const quant = vendorQuant(view, projectVendorId)
+  const totals = [
+    ...(quantSections.length > 0
+      ? [
+          { label: '정성 소계', max: view.qualMax, score: qualTotal },
+          { label: '정량 소계', max: view.quantMax, score: quant.sum },
+        ]
+      : []),
+    { label: '합계', max: sumScores([view.qualMax, view.quantMax]), score: sumScores([qualTotal, quant.sum]) },
+  ]
 
   return (
     <Card title={vendor.vendorName} headingLevel={2} className={cx('eval-sheet', pageBreak && 'print-page-break')}>
@@ -111,23 +121,26 @@ export function ScoreSheet({ view, projectVendorId, evaluatorName, pageBreak = f
                     <th scope="row">{leaf.name}</th>
                     <td className="is-right">{formatNumber(leaf.maxScore ?? 0)}</td>
                     {byGrade && <td className="is-center">-</td>}
-                    <td className="is-right">-</td>
+                    <td className="is-right">{quant.scores.has(leaf.id) ? formatNumber(quant.scores.get(leaf.id)) : '미입력'}</td>
                     <td className="eval-sheet__comment">정량평가(담당 부서 평가)</td>
                   </tr>
                 ))}
               </tbody>
             ))}
             <tfoot>
-              <tr>
-                <th scope="row">{quantSections.length > 0 ? '정성 합계' : '합계'}</th>
-                <td className="is-right">{formatNumber(view.qualMax)}</td>
-                {byGrade && <td />}
-                <td className="is-right">{formatNumber(total)}</td>
-                <td />
-              </tr>
+              {totals.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row">{row.label}</th>
+                  <td className="is-right">{formatNumber(row.max)}</td>
+                  {byGrade && <td />}
+                  <td className="is-right">{formatNumber(row.score)}</td>
+                  <td />
+                </tr>
+              ))}
             </tfoot>
           </table>
         </TableScroll>
+        {quant.missing > 0 && <p className="text-muted">{QUANT_MISSING_NOTE}</p>}
 
         <div>
           <h3>종합의견</h3>

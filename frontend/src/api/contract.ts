@@ -508,13 +508,20 @@ export interface EvaluationSheet {
   vendorName: string
   /** QUAL 항목 전체(상위 포함), sortOrder 순 */
   criteria: Criterion[]
-  /** QUANT 항목 전체(상위 포함), sortOrder 순. 담당 부서가 평가하는 항목이라 점수는 없다. 가격 항목은 싣지 않는다. */
+  /** QUANT 항목 전체(상위 포함), sortOrder 순. 가격 항목은 싣지 않는다. */
   quantCriteria: Criterion[]
+  /** 담당 부서가 이 업체에 입력한 정량 점수. 아직 입력하지 않은 항목은 없다. */
+  quantScores: { criterionId: Id; score: number }[]
   gradeLevels: GradeLevel[]
   scores: Score[]
-  /** 정성 합계 */
+  /** 이 위원이 준 정성 점수의 합 */
+  qualTotal: number
+  /** 입력된 정량 점수의 합 */
+  quantTotal: number
+  /** 정성 + 정량 */
   total: number
   qualMax: number
+  quantMax: number
 }
 
 export interface ResultsView {
@@ -705,7 +712,7 @@ export interface MyProjectCard {
 }
 
 /**
- * 평가위원이 한 사업에서 보는 전부. 입찰가격, 가격 항목, 정량점수, 다른 위원의 정보는 없다.
+ * 평가위원이 한 사업에서 보는 전부. 입찰가격, 가격 항목, 정량점수의 산정 근거, 다른 위원의 정보는 없다.
  * 제외되었거나 게시가 중지되었으면 업체, 평가항목, 평가, 변경 요청이 모두 빈 배열이다.
  */
 export interface MyProjectView {
@@ -747,11 +754,18 @@ export interface MyProjectView {
   }[]
   /** 위원이 평가하는 QUAL 항목만(상위 포함), sortOrder 순 */
   criteria: Criterion[]
-  /** 담당 부서가 평가하는 QUANT 항목(상위 포함), sortOrder 순. 항목과 배점만 보여주며 점수는 없다. */
+  /** 담당 부서가 평가하는 QUANT 항목(상위 포함), sortOrder 순. 위원은 입력하지 않는다. */
   quantCriteria: Criterion[]
+  /**
+   * 담당 부서가 입력한 정량 점수(vendors의 업체 것만). 서약을 마친 뒤에만 담는다. 아직 입력하지 않은 항목은 없다.
+   * 산정 근거에는 업체명이 적힐 수 있으므로 내려보내지 않는다.
+   */
+  quantScores: { projectVendorId: Id; criterionId: Id; score: number }[]
   gradeLevels: GradeLevel[]
   /** 정성 배점 합계 */
   qualMax: number
+  /** 정량 배점 합계 */
+  quantMax: number
   /** 내 평가. 아직 입력하지 않은 업체는 없다. */
   evaluations: (Evaluation & { scores: Score[] })[]
   /** 내 평가에 대한 변경 요청 */

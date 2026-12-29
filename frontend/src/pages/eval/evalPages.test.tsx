@@ -86,6 +86,8 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[] = []): MyProjectV
     ],
     criteria: [criterion(1, null, '1. 이해', null, 1), criterion(2, 1, '이해도', 10, 1), criterion(3, 1, '전략', 5, 2)],
     quantCriteria: [],
+    quantScores: [],
+    quantMax: 0,
     gradeLevels: [],
     qualMax: 15,
     evaluations: evaluations.map((spec, index) => ({
@@ -215,13 +217,53 @@ describe('사업 틀: 단계에 맞지 않는 주소', () => {
     expect(await screen.findByText('담당자가 평가를 초기화했습니다.')).toBeInTheDocument()
   })
 
-  it('정량평가 항목은 이름과 배점만 보여주고 입력란을 두지 않는다', async () => {
-    const quant: Criterion = { ...criterion(9, null, '유사 실적', 20, 3), evalType: 'QUANT', scoringMethod: null }
-    mockApi.getMyProject.mockResolvedValue({ ...makeView('EVALUATE'), quantCriteria: [quant] })
-    renderAt('/eval/projects/7/vendors/11')
-    const table = await screen.findByRole('table', { name: '정량평가 항목과 배점' })
-    expect(within(table).getByRole('row', { name: /유사 실적/ })).toHaveTextContent('20')
-    expect(table.querySelector('input, textarea')).toBeNull()
+  describe('정량평가 점수', () => {
+    const quant = (id: number, name: string, max: number): Criterion => ({ ...criterion(id, null, name, max, id), evalType: 'QUANT', scoringMethod: null })
+    const withQuant = (step: EvaluatorStep, status: EvaluationStatus): MyProjectView => ({
+      ...makeView(step, [
+        { pv: 11, status, scores: { 2: 9, 3: 4.1 }, comment: '가' },
+        { pv: 12, status, scores: { 2: 8, 3: 4 }, comment: '나' },
+      ]),
+      quantCriteria: [quant(8, '경영 상태', 5), quant(9, '유사 실적', 20)],
+      quantMax: 25,
+      // 업체 12의 유사 실적은 담당 부서가 아직 입력하지 않았다.
+      quantScores: [
+        { projectVendorId: 11, criterionId: 8, score: 4.2 },
+        { projectVendorId: 11, criterionId: 9, score: 15 },
+        { projectVendorId: 12, criterionId: 8, score: 3 },
+      ],
+    })
+
+    it('평가 화면에 담당 부서가 입력한 점수를 읽기 전용으로 보여주고 합계에 넣는다', async () => {
+      mockApi.getMyProject.mockResolvedValue(withQuant('EVALUATE', 'DRAFT'))
+      renderAt('/eval/projects/7/vendors/11')
+      const table = await screen.findByRole('table', { name: '정량평가 항목과 점수' })
+      expect(within(table).getByRole('row', { name: /유사 실적/ })).toHaveTextContent(/2015$/)
+      expect(table.querySelector('input, textarea')).toBeNull()
+      expect(screen.getByText(/입력 2 \/ 2 항목/)).toHaveTextContent('합계 32.3 / 40점 (정성 13.1 + 정량 19.2)')
+      expect(screen.queryByText(/아직 입력하지 않은 정량/)).not.toBeInTheDocument()
+    })
+
+    it('확인 화면은 업체마다 정량 점수를 더하고, 빠진 정량 점수는 합계에 없다고 알린다', async () => {
+      mockApi.getMyProject.mockResolvedValue(withQuant('REVIEW', 'DRAFT'))
+      mockApi.checkSubmit.mockResolvedValue([])
+      renderAt('/eval/projects/7/review')
+      const table = await screen.findByRole('table', { name: '업체별 내 점수' })
+      const cells = (name: RegExp) => within(within(table).getByRole('row', { name })).getAllByRole('cell').map((cell) => cell.textContent)
+      expect(cells(/^유사 실적/)).toEqual(['20', '15', '담당 부서 미입력'])
+      expect(cells(/^합계/)).toEqual(['40', '32.3', '15'])
+      expect(screen.getByText(/아직 입력하지 않은 정량/)).toBeInTheDocument()
+    })
+
+    it('완료 화면의 평가표는 정성·정량 소계와 합계를 보여준다', async () => {
+      mockApi.getMyProject.mockResolvedValue(withQuant('DONE', 'SUBMITTED'))
+      renderAt('/eval/projects/7/done')
+      const table = await screen.findByRole('table', { name: '가 업체 평가표' })
+      const cells = (name: RegExp) => within(within(table).getByRole('row', { name })).getAllByRole('cell').map((cell) => cell.textContent)
+      expect(cells(/^정성 소계/)).toEqual(['15', '13.1', ''])
+      expect(cells(/^정량 소계/)).toEqual(['25', '19.2', ''])
+      expect(cells(/^합계/)).toEqual(['40', '32.3', ''])
+    })
   })
 
   it('사업을 열 수 없으면 API의 문장을 그대로 보여준다', async () => {

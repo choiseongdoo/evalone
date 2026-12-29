@@ -4,7 +4,7 @@
  * 서식은 기존 수기·엑셀 서식을 받기 전까지 쓰는 기본 서식이다(docs/03-screens.md A-11).
  */
 import type { EvaluationSheet, ReportData } from '../../../api'
-import { criteriaTotals, gradeScoreOf, leafCriteria } from '../../../domain/scoring'
+import { criteriaTotals, gradeScoreOf, leafCriteria, sumScores } from '../../../domain/scoring'
 import { LABELS } from '../../../domain/types'
 import type { Criterion, GradeLevel, Id, PriceCalcTrace, PriceFormula, ProjectSettings, VendorAggregate } from '../../../domain/types'
 import { formatDateTime, formatMoney, formatMoneyKorean, formatNumber, formatScore } from '../../../ui/format'
@@ -108,17 +108,27 @@ export function buildEvaluationSheetPage(sheet: EvaluationSheet, stamp: PrintSta
     cells.push({ kind: 'number', value: score?.score ?? null }, orDash(score?.comment))
     return { cells }
   })
-  // 정량 항목은 담당 부서가 평가하므로 항목과 배점만 싣는다. 가격 항목은 평가표에 싣지 않는다.
+  // 정량 항목은 담당 부서가 입력한 점수를 싣는다. 가격 항목은 평가표에 싣지 않는다.
+  const quantScores = new Map(sheet.quantScores.map((row) => [row.criterionId, row.score]))
+  const quantLeaves = leafCriteria(sheet.quantCriteria)
   for (const { criterion, section, item } of criterionRows(sheet.quantCriteria)) {
     const cells: DocCell[] = [section, item, { kind: 'number', value: criterion.maxScore }]
     if (byGrade) cells.push('-')
-    cells.push('-', '정량평가(담당 부서 평가)')
+    const score = quantScores.get(criterion.id)
+    cells.push(score === undefined ? '미입력' : { kind: 'number', value: score }, '정량평가(담당 부서 평가)')
     rows.push({ cells })
   }
-  const totalCells: DocCell[] = [sheet.quantCriteria.length > 0 ? '정성 합계' : '합계', '', { kind: 'number', value: sheet.qualMax }]
-  if (byGrade) totalCells.push('')
-  totalCells.push({ kind: 'number', value: sheet.total }, '')
-  rows.push({ cells: totalCells, bold: true })
+  const addTotal = (label: string, max: number, score: number) => {
+    const cells: DocCell[] = [label, '', { kind: 'number', value: max }]
+    if (byGrade) cells.push('')
+    cells.push({ kind: 'number', value: score }, '')
+    rows.push({ cells, bold: true })
+  }
+  if (quantLeaves.length > 0) {
+    addTotal('정성 소계', sheet.qualMax, sheet.qualTotal)
+    addTotal('정량 소계', sheet.quantMax, sheet.quantTotal)
+  }
+  addTotal('합계', sumScores([sheet.qualMax, sheet.quantMax]), sheet.total)
 
   const info = [
     { label: '사업명', value: project.name },
@@ -142,6 +152,9 @@ export function buildEvaluationSheetPage(sheet: EvaluationSheet, stamp: PrintSta
       { type: 'keyValues', items: info },
       { type: 'heading', text: '항목별 점수' },
       { type: 'table', table: { columns, rows, mergeFirstColumn: true } },
+      ...(quantScores.size < quantLeaves.length
+        ? [{ type: 'paragraph' as const, text: '※ 아직 입력하지 않은 정량 항목은 합계에 들어 있지 않습니다.' }]
+        : []),
       { type: 'heading', text: '종합의견' },
       { type: 'paragraph', text: orDash(evaluation.overallComment) },
     ],

@@ -90,6 +90,8 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
     ],
     criteria: CRITERIA,
     quantCriteria: [],
+    quantScores: [],
+    quantMax: 0,
     gradeLevels: GRADES,
     qualMax: 27.5,
     evaluations: evaluations.map((spec, index) => ({

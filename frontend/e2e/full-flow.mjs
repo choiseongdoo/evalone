@@ -972,6 +972,11 @@ async function signPledge(page, me, { conflict }) {
   await page.getByRole('button', { name: '동의하고 제출' }).click()
 }
 
+/** 위원 한 명의 평가표 합계: 그 위원의 정성 합계 + 담당 부서가 입력한 정량 점수 */
+function withQuant(row, index) {
+  return plainText(sum([dec(row.evaluatorTotals[index]), dec(row.quant)]))
+}
+
 async function runEvaluator(context, projectId, index, mailLink) {
   const me = EVALUATORS[index]
   const page = await context.newPage()
@@ -1111,14 +1116,14 @@ async function runEvaluator(context, projectId, index, mailLink) {
       await item.getByText(`선택: ${GRADE_LEVELS[gradeNo - 1].label} → ${score}점`, { exact: true }).waitFor()
     }
     await page.getByLabel(/종합의견/).fill(`${me.name}의 ${blindName(vendorIndex)} 종합의견입니다. 제안 내용을 항목별로 검토했습니다.`)
-    // 아래 막대의 합계가 따로 계산한 이 위원의 정성 합계와 같아야 한다.
+    // 아래 막대의 합계가 따로 계산한 이 위원의 정성 합계 + 정량 점수와 같아야 한다.
     const expectedTotal = EXPECTED[vendorIndex].evaluatorTotals[index]
-    await page.getByText(`입력 ${itemCount} / ${itemCount} 항목 · 합계 ${expectedTotal} / ${TOTALS.qual}점`).waitFor()
+    await page.getByText(`입력 ${itemCount} / ${itemCount} 항목 · 합계 ${withQuant(EXPECTED[vendorIndex], index)} / ${TOTALS.tech}점 (정성 ${expectedTotal} + 정량 ${plainText(dec(EXPECTED[vendorIndex].quant))})`).waitFor()
     await assertNoLeak(page, `평가(${vendor.name})`, me)
     const last = vendorIndex === VENDORS.length - 1
     await page.getByRole('button', { name: last ? '확인하러 가기' : '다음 업체' }).click()
   }
-  ok(`업체 ${VENDORS.length}곳을 평가 순서대로 평가, 업체마다 아래 막대의 합계가 기대값과 같음(${EXPECTED.map((row) => row.evaluatorTotals[index]).join(' / ')})`)
+  ok(`업체 ${VENDORS.length}곳을 평가 순서대로 평가, 업체마다 아래 막대의 합계(정성 + 정량)가 기대값과 같음(${EXPECTED.map((row) => withQuant(row, index)).join(' / ')})`)
 
   // 확인·제출
   await page.waitForURL(/\/review$/)
@@ -1131,8 +1136,8 @@ async function runEvaluator(context, projectId, index, mailLink) {
   )
   same(
     await reviewTable.locator('tfoot td').evaluateAll((cells) => cells.slice(1).map((cell) => cell.textContent.trim())),
-    EXPECTED.map((row) => row.evaluatorTotals[index]),
-    '확인 화면의 업체별 합계가 기대값과 같음',
+    EXPECTED.map((row) => withQuant(row, index)),
+    '확인 화면의 업체별 합계(정성 + 정량)가 기대값과 같음',
   )
   await assertNoLeak(page, '확인·제출', me)
   await page.getByRole('checkbox').check()

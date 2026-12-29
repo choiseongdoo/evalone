@@ -113,6 +113,28 @@ export function vendorProgressList(view: MyProjectView): VendorProgress[] {
   })
 }
 
+/** 담당 부서가 입력한 이 업체의 정량 점수 */
+export interface VendorQuant {
+  /** 항목 id → 점수. 아직 입력하지 않은 항목은 없다. */
+  scores: Map<Id, number>
+  /** 입력된 점수의 합 */
+  sum: number
+  /** 담당 부서가 아직 입력하지 않은 항목 수 */
+  missing: number
+}
+
+export function vendorQuant(view: Pick<MyProjectView, 'quantCriteria' | 'quantScores'>, projectVendorId: Id): VendorQuant {
+  const scores = new Map(view.quantScores.filter((row) => row.projectVendorId === projectVendorId).map((row) => [row.criterionId, row.score]))
+  return {
+    scores,
+    sum: sumScores([...scores.values()]),
+    missing: leavesOf(buildSections(view.quantCriteria)).filter((leaf) => !scores.has(leaf.id)).length,
+  }
+}
+
+/** 정량 점수가 비어 있을 때의 안내 */
+export const QUANT_MISSING_NOTE = '담당 부서가 아직 입력하지 않은 정량 항목은 합계에 들어 있지 않습니다.'
+
 /** 진행 상태를 한 마디로. 예: "입력 완료", "5 / 8 항목", "미시작" */
 export function progressLabel(progress: Pick<VendorProgress, 'state' | 'filled' | 'total' | 'commentMissing'>): string {
   if (progress.state === 'NOT_STARTED') return '미시작'
