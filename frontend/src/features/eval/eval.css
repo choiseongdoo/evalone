@@ -488,3 +488,16 @@
   background: var(--color-primary-hover);
   color: var(--color-text-inverse);
 }
+
+/* 정량평가 항목(읽기 전용)의 착안사항과 안내 */
+.eval-quant__description {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+/* 평가 초기화 안내와 그 아래 화면 사이 */
+.eval-reset-notice {
+  margin-bottom: var(--space-4);
+}

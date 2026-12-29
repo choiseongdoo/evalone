@@ -7,6 +7,7 @@ import type {
   AdminResultApi,
   ChangeRequestApi,
   ConfirmAdjustment,
+  EvaluationResetView,
   ProgressRow,
   ProgressView,
   ReportData,
@@ -16,10 +17,13 @@ import { describePriceFormula } from '../domain/priceFormula'
 import { isAdminRole } from '../domain/types'
 import type {
   ChangeRequest,
+  EvaluationReset,
+  EvaluationResetItem,
   Id,
   Project,
   ResultVersion,
   VendorAggregate,
+  Evaluation,
 } from '../domain/types'
 import {
   activeVendors,
@@ -39,6 +43,7 @@ import {
   findEvaluation,
   hasSubmittedAll,
   isBlank,
+  isUntouched,
   myAssignment,
   pledgeStateOf,
   projectCriteria,
@@ -55,6 +60,7 @@ import {
   resultItemsOf,
   scoresOf,
   settingsOf,
+  SUSPENDED_MESSAGE,
   userName,
   vendorNameOf,
 } from './core'
@@ -82,6 +88,15 @@ function resultsView(db: Db, project: Project): ResultsView {
       .map((row) => ({ projectEvaluatorId: row.projectEvaluatorId, projectVendorId: row.projectVendorId, evaluationId: row.id })),
     userNames: Object.fromEntries([...userIds].map((id) => [id, userName(db, id)])),
   }
+}
+
+function resetView(db: Db, reset: EvaluationReset): EvaluationResetView {
+  return { reset: clone(reset), resetByName: userName(db, reset.resetBy) }
+}
+
+/** 초기화하면 지워질 내용이 있는 평가인지 */
+function hasInput(db: Db, evaluation: Evaluation): boolean {
+  return evaluation.status !== 'DRAFT' || !isBlank(evaluation.overallComment) || scoresOf(db, evaluation.id).length > 0
 }
 
 export function createResultApi(ctx: Ctx): AdminResultApi {
@@ -130,12 +145,13 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
             const evaluation = findEvaluation(db, projectEvaluator.id, vendor.id)
             return {
               projectVendorId: vendor.id,
-              state: evaluation?.status ?? 'NOT_STARTED',
+              state: evaluation === undefined || isUntouched(evaluation) ? 'NOT_STARTED' : evaluation.status,
               filled: filledCount(db, evaluation, leaves),
               total: leaves.length,
             }
           }),
           allSubmitted: hasSubmittedAll(db, projectEvaluator, vendors),
+          hasInput: db.evaluations.some((row) => row.projectEvaluatorId === projectEvaluator.id && hasInput(db, row)),
           lastSeenAt: db.lastSeen[String(projectEvaluator.id)] ?? null,
         }
       })
@@ -168,6 +184,122 @@ export function createResultApi(ctx: Ctx): AdminResultApi {
         fail('FORBIDDEN', '제출되지 않은 평가는 볼 수 없습니다. 평가위원이 최종제출한 뒤에 볼 수 있습니다.')
       }
       return evaluationSheet(db, project, evaluation)
+    },
+
+    async resetEvaluations(projectEvaluatorId, reason) {
+      return ctx.write((db) => {
+        const scope = requireAdmin(ctx, db)
+        const { me } = scope
+        const { projectEvaluator, project } = scope.projectEvaluator(projectEvaluatorId)
+        if (project.status === 'CONFIRMED') fail('CONFLICT', '결과가 확정된 사업입니다. 평가를 초기화하려면 먼저 확정을 취소하세요.')
+        if (project.status !== 'OPEN') fail('CONFLICT', '평가중인 사업에서만 평가를 초기화할 수 있습니다.')
+        if (projectEvaluator.status !== 'ACTIVE') fail('CONFLICT', '제외된 위원의 평가는 초기화할 수 없습니다. 먼저 제외를 취소하세요.')
+        if (isBlank(reason)) fail('VALIDATION', '평가를 초기화하는 사유를 적어 주세요.')
+
+        const criteria = projectCriteria(db, project.id)
+        const grades = projectGradeLevels(db, project.id)
+        const criterionName = (id: Id) => criteria.find((row) => row.id === id)?.name ?? '(알 수 없음)'
+        const vendors = new Map(projectVendorsOf(db, project.id).map((row) => [row.id, row]))
+        const leaves = qualLeavesOf(db, project.id)
+        const now = ctx.iso()
+        const items: EvaluationResetItem[] = []
+        let cancelledRequestCount = 0
+        // 제외된 업체의 평가도 함께 지운다. 업체를 복구했을 때 예전 점수가 되살아나지 않게 한다.
+        for (const evaluation of db.evaluations.filter((row) => row.projectEvaluatorId === projectEvaluator.id)) {
+          const vendor = vendors.get(evaluation.projectVendorId)
+          const scores = scoresOf(db, evaluation.id)
+          if (!hasInput(db, evaluation)) continue
+
+          // 제출된 적이 있는 값만 기록에 남긴다. 재평가 중에 고치던 값과 작성 중인 값은 관리자가 볼 수 없는 것이다.
+          let submitted: EvaluationResetItem['submitted'] = null
+          if (evaluation.status === 'SUBMITTED') {
+            submitted = {
+              overallComment: evaluation.overallComment,
+              scores: scores.map((row) => ({
+                criterionId: row.criterionId,
+                criterionName: criterionName(row.criterionId),
+                gradeLabel: grades.find((grade) => grade.id === row.gradeLevelId)?.label ?? null,
+                score: row.score,
+                comment: row.comment,
+              })),
+            }
+          } else if (evaluation.status === 'REOPENED') {
+            const request = db.changeRequests.find((row) => row.evaluationId === evaluation.id && row.status === 'APPROVED')
+            const snapshot = db.reopenSnapshots.find((row) => row.changeRequestId === request?.id)
+            submitted =
+              snapshot === undefined
+                ? null
+                : {
+                    overallComment: snapshot.overallComment,
+                    scores: snapshot.scores.map((row) => ({
+                      criterionId: row.criterionId,
+                      criterionName: criterionName(row.criterionId),
+                      gradeLabel: row.gradeLabel,
+                      score: row.score,
+                      comment: row.comment,
+                    })),
+                  }
+          }
+          items.push({
+            evaluationId: evaluation.id,
+            projectVendorId: evaluation.projectVendorId,
+            vendorName: vendor === undefined ? '(알 수 없음)' : vendorNameOf(db, vendor),
+            status: evaluation.status,
+            submittedAt: evaluation.submittedAt,
+            filled: filledCount(db, evaluation, leaves),
+            submitted,
+          })
+
+          for (const request of db.changeRequests) {
+            if (request.evaluationId !== evaluation.id || (request.status !== 'REQUESTED' && request.status !== 'APPROVED')) continue
+            request.status = 'CANCELLED'
+            request.completedAt = now
+            cancelledRequestCount += 1
+          }
+          // 평가표 행은 변경 요청 기록이 가리키므로 지우지 않고 처음 상태로 되돌린다.
+          db.scores = db.scores.filter((row) => row.evaluationId !== evaluation.id)
+          evaluation.status = 'DRAFT'
+          evaluation.overallComment = null
+          evaluation.savedAt = null
+          evaluation.submittedAt = null
+          evaluation.submitCount = 0
+        }
+        if (items.length === 0) fail('CONFLICT', '이 위원이 입력한 평가가 없어 초기화할 것이 없습니다.')
+        projectEvaluator.submittedAt = null
+
+        const reset: EvaluationReset = {
+          id: nextId(db, 'evaluationResets'),
+          projectId: project.id,
+          projectEvaluatorId: projectEvaluator.id,
+          evaluatorName: userName(db, projectEvaluator.userId),
+          reason: reason.trim(),
+          items,
+          resetBy: me.id,
+          resetAt: now,
+        }
+        db.evaluationResets.push(reset)
+        audit(ctx, db, me, 'EVALUATION_RESET', {
+          projectId: project.id,
+          entityType: 'evaluation_resets',
+          entityId: reset.id,
+          after: {
+            evaluatorName: reset.evaluatorName,
+            reason: reset.reason,
+            vendors: items.map((item) => ({ vendorName: item.vendorName, status: item.status })),
+            cancelledRequestCount,
+          },
+        })
+        return resetView(db, reset)
+      })
+    },
+
+    async listEvaluationResets(projectId) {
+      const db = ctx.read()
+      requireAdmin(ctx, db).project(projectId)
+      return db.evaluationResets
+        .filter((row) => row.projectId === projectId)
+        .sort((a, b) => b.id - a.id)
+        .map((row) => resetView(db, row))
     },
 
     async confirmResults(projectId, adjustments) {
@@ -416,7 +548,7 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
         if (filter?.projectId !== undefined) scope.project(filter.projectId)
         visible = scope.changeRequests()
       } else {
-        // 평가위원에게는 본인 평가에 대한 요청만, 제외되지 않은 사업의 것만 내려보낸다.
+        // 평가위원에게는 본인 평가에 대한 요청만, 제외되지 않았고 게시 중인 사업의 것만 내려보낸다.
         visible = changeRequestsOf(
           db,
           db.projectEvaluators.filter((row) => row.userId === me.id),
@@ -447,6 +579,7 @@ export function createChangeRequestApi(ctx: Ctx): ChangeRequestApi {
           return { evaluation, projectEvaluator, projectVendor, project }
         }
         const { evaluation, projectEvaluator, projectVendor, project } = byAdmin ? requireAdmin(ctx, db).evaluation(evaluationId) : findMine()
+        if (!byAdmin && !project.isPublished) fail('CONFLICT', SUSPENDED_MESSAGE)
         if (isBlank(reason)) fail('VALIDATION', '변경을 요청하는 사유를 적어 주세요.')
         if (projectEvaluator.status !== 'ACTIVE' || projectVendor.status !== 'ACTIVE') {
           fail('CONFLICT', '제외된 위원이나 제외된 업체의 평가는 변경을 요청할 수 없습니다.')
@@ -562,8 +695,9 @@ export function createReportApi(ctx: Ctx): AdminReportApi {
         }
         if (!isAdminRole(me.role)) {
           // 배정되지 않았거나 준비 중인 사업은 없는 사업과 똑같이 답한다.
-          const { projectEvaluator } = myAssignment(db, me, projectId)
+          const { project, projectEvaluator } = myAssignment(db, me, projectId)
           if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
+          if (!project.isPublished) fail('CONFLICT', SUSPENDED_MESSAGE)
           // 평가위원은 최종제출한 본인 평가표만 출력할 수 있다.
           const submitted = db.evaluations.some((row) => row.projectEvaluatorId === projectEvaluator.id && row.status === 'SUBMITTED')
           if (kind !== 'EVALUATION_SHEET' || !submitted) {

@@ -19,6 +19,8 @@ export interface ProjectBasicFieldsProps {
   savedDepartmentId?: Id | null
   /** 발주부서를 바꿀 수 없는 사람이면 그 이유(부서관리자) */
   departmentLockedReason?: string
+  /** 새 사업이면 true. 사업번호를 비워 둘 수 있다(자동으로 매긴다). */
+  isNew?: boolean
   /** 저장 중이면 true(전부 비활성) */
   busy?: boolean
 }
@@ -31,6 +33,7 @@ export function ProjectBasicFields({
   departments,
   savedDepartmentId = null,
   departmentLockedReason,
+  isNew = false,
   busy = false,
 }: ProjectBasicFieldsProps) {
   function set<K extends ProjectFormField>(field: K, next: ProjectFormValue[K]) {
@@ -42,8 +45,24 @@ export function ProjectBasicFields({
 
   return (
     <div className="form-grid">
-      <Field label="사업번호" required={status === 'DRAFT'} error={errors.code} hint={hint('code', '예: 2027-001. 다른 사업과 겹치지 않아야 합니다.')}>
-        <TextInput value={value.code} onChange={(v) => set('code', v)} disabled={locked('code')} maxLength={30} />
+      <Field
+        label="사업번호"
+        required={status === 'DRAFT' && !isNew}
+        error={errors.code}
+        hint={hint(
+          'code',
+          isNew
+            ? '비워 두면 등록할 때 올해의 다음 번호를 자동으로 매깁니다(예: 20270001). 직접 적으면 그 번호를 씁니다.'
+            : '예: 20270001. 다른 사업과 겹치지 않아야 합니다.',
+        )}
+      >
+        <TextInput
+          value={value.code}
+          onChange={(v) => set('code', v)}
+          disabled={locked('code')}
+          maxLength={30}
+          placeholder={isNew ? '자동으로 매김' : undefined}
+        />
       </Field>
       <Field
         label="발주부서"

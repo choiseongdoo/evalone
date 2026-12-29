@@ -57,7 +57,7 @@ describe('평가위원은 본인 평가만 본다', () => {
     await expectApiError(evaluator.confirmResults(PROJECT), 'FORBIDDEN')
   })
 
-  it('평가위원용 응답에는 입찰가격, 정량·가격 항목, 가격 산식, 다른 위원의 정보, 비공개 제안서가 없다', async () => {
+  it('평가위원용 응답에는 입찰가격, 가격 항목, 정량점수, 가격 산식, 다른 위원의 정보, 비공개 제안서가 없다', async () => {
     const browser = await openBrowser('IN_PROGRESS')
     const evaluator = await browser.as('eval1')
     const view = await evaluator.getMyProject(PROJECT)
@@ -68,10 +68,13 @@ describe('평가위원은 본인 평가만 본다', () => {
     for (const forbidden of ['470000000', '432000000', '398000000', 'bidPrice', 'manualPriceScore', 'priceFormula', 'estimatedPrice', 'budgetAmount']) {
       expect(text).not.toContain(forbidden)
     }
-    // 정량·가격 항목과 다른 위원의 이름
-    for (const forbidden of ['경영 상태', '유사 사업 실적', '입찰가격', '평가위원2', '평가위원6']) {
+    // 가격 항목, 정량점수의 산정 근거, 다른 위원의 이름
+    for (const forbidden of ['입찰가격', 'PRICE', 'quantScore', 'basis', '평가위원2', '평가위원6']) {
       expect(text).not.toContain(forbidden)
     }
+    // 정량 항목은 항목과 배점만 보인다.
+    expect(view.quantCriteria.map((row) => row.name)).toEqual(expect.arrayContaining(['경영 상태', '유사 사업 실적']))
+    expect(view.quantCriteria.every((row) => row.evalType === 'QUANT')).toBe(true)
     expect(view.criteria.length).toBeGreaterThan(0)
     expect(view.criteria.every((row) => row.evalType === 'QUAL')).toBe(true)
     expect(view.qualMax).toBe(70)
@@ -658,7 +661,7 @@ describe('평가 개시 후 평가기준 잠금', () => {
     const browser = await openBrowser('READY')
     const admin = await browser.as('admin1')
     const created = await admin.createProject({
-      code: '2027-002',
+      code: '20270002',
       name: '새 사업',
       departmentId: 1,
       description: null,
@@ -668,7 +671,7 @@ describe('평가 개시 후 평가기준 잠금', () => {
       evalPlace: null,
     })
     expect(created).toMatchObject({ status: 'DRAFT', totalScore: 100, decimalPlaces: 2, priceFormula: null })
-    await expectApiError(admin.createProject({ ...created, code: '2027-001' }), 'VALIDATION')
+    await expectApiError(admin.createProject({ ...created, code: '20270001' }), 'VALIDATION')
 
     let checks = await admin.checkOpen(created.id)
     expect(checks.filter((item) => !item.ok).map((item) => item.key)).toEqual(['criteria-total', 'qual-criteria', 'vendors', 'evaluators'])

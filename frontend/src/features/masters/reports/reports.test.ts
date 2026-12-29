@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Api, ReportData } from '../../../api/contract'
+import { leafCriteria } from '../../../domain/scoring'
 import { openBrowser } from '../../../mock/testkit'
 import { formatNumber } from '../../../ui/format'
 import { buildAuditLogPage } from '../audit/auditModel'
@@ -205,11 +206,17 @@ describe('평가표', () => {
     const table = tables(first)[0]
     const total = table.rows.at(-1)
     expect(total?.bold).toBe(true)
-    expect(cellText(total?.cells[0] ?? null)).toBe('합계')
+    expect(cellText(total?.cells[0] ?? null)).toBe('정성 합계')
     const scoreIndex = headers(table).indexOf('점수')
     expect(total?.cells[scoreIndex]).toEqual({ kind: 'number', value: sheets[0].total })
-    // 부문 칸이 합쳐져도 항목 행 수는 최하위 정성 항목 수와 같다.
-    expect(table.rows.length - 1).toBe(sheets[0].scores.length)
+    // 부문 칸이 합쳐져도 항목 행 수는 최하위 정성 항목과 정량 항목을 더한 수와 같다.
+    const quant = leafCriteria(sheets[0].quantCriteria)
+    expect(quant.length).toBeGreaterThan(0)
+    expect(table.rows.length - 1).toBe(sheets[0].scores.length + quant.length)
+    // 정량 항목은 항목과 배점만 싣고, 가격 항목은 싣지 않는다.
+    const texts = table.rows.map((row) => row.cells.map(cellText).join('|'))
+    for (const leaf of quant) expect(texts.some((text) => text.includes(leaf.name) && text.endsWith('-|정량평가(담당 부서 평가)'))).toBe(true)
+    expect(texts.join()).not.toContain('가격')
   })
 
   it('위원과 업체로 좁힌 결과를 그대로 쓴다', async () => {
@@ -331,7 +338,11 @@ describe('문항별 입력 방식', () => {
     const rows = rowTexts(table)
     expect(rows[directIndex][gradeIndex]).toBe('-')
     expect(rows[directIndex][scoreIndex]).toBe('7.25')
-    const others = rows.slice(0, -1).filter((_, index) => index !== directIndex)
+    // 정성 문항 아래에는 정량 항목(점수 없음)과 합계 줄이 온다.
+    const quantCount = sheet.quantCriteria.filter((item) => item.parentId !== null).length
+    expect(quantCount).toBeGreaterThan(0)
+    const others = rows.slice(0, -1 - quantCount).filter((_, index) => index !== directIndex)
+    expect(others.length).toBeGreaterThan(0)
     expect(others.every((row) => row[gradeIndex] === sheet.gradeLevels[1].label)).toBe(true)
   })
 
@@ -473,7 +484,7 @@ describe('도우미', () => {
   })
 
   it('파일 이름에서 못 쓰는 글자와 공백을 밑줄로 바꾼다', () => {
-    expect(safeFileName('2027-001_평가집계표 미확정:1')).toBe('2027-001_평가집계표_미확정_1')
+    expect(safeFileName('20270001_평가집계표 미확정:1')).toBe('20270001_평가집계표_미확정_1')
   })
 
   it('첫 열이 빈 행을 위 칸과 합친다. 굵은 행은 합치지 않는다', () => {

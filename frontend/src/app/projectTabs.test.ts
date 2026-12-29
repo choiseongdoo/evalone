@@ -5,7 +5,7 @@ import { nextActionFor, projectTabsFor } from './projectTabs'
 
 function summary(status: ProjectStatus, counts: Partial<Omit<ProjectSummary, 'project'>> = {}): ProjectSummary {
   return {
-    project: { id: 1, status } as Project,
+    project: { id: 1, status, isPublished: true } as Project,
     departmentName: '총무처 구매팀',
     vendorCount: 3,
     evaluatorCount: 7,
@@ -60,6 +60,17 @@ describe('다음에 할 일', () => {
     expect(waiting.tab).toBe('progress')
     expect(waiting.text).toContain('7명 중 4명')
     expect(nextActionFor(summary('OPEN', { submittedCount: 7 })).tab).toBe('results')
+  })
+
+  it('평가중: 게시를 중지했으면 승인 대기보다 먼저 알리고, 전원 제출했으면 그대로 확정을 안내한다', () => {
+    const stopped = (counts: Partial<Omit<ProjectSummary, 'project'>>) => {
+      const row = summary('OPEN', counts)
+      return nextActionFor({ ...row, project: { ...row.project, isPublished: false } })
+    }
+    const action = stopped({ submittedCount: 4, pendingRequestCount: 1 })
+    expect(action).toMatchObject({ tab: 'progress', tone: 'warning' })
+    expect(action.text).toContain('게시를 중지')
+    expect(stopped({ submittedCount: 7 }).tab).toBe('results')
   })
 
   it('확정: 출력을 안내한다', () => {

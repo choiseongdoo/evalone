@@ -66,7 +66,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
   return {
     project: {
       id: 7,
-      code: '2027-001',
+      code: '20270001',
       name: '시험 사업',
       departmentName: '정보전산원',
       description: null,
@@ -89,6 +89,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
       { projectVendorId: 12, vendorName: '나 업체', orderNo: 2, proposals: [] },
     ],
     criteria: CRITERIA,
+    quantCriteria: [],
     gradeLevels: GRADES,
     qualMax: 27.5,
     evaluations: evaluations.map((spec, index) => ({
@@ -103,6 +104,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[], overrides: Parti
       scores: spec.filled.map((criterionId) => score(index + 1, criterionId, 1)),
     })),
     changeRequests: [],
+    resetAt: null,
   }
 }
 

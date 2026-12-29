@@ -1,11 +1,12 @@
 /**
  * A-10 변경요청·이력: 이 사업의 변경 요청 목록, 관리자가 대신 요청 등록, 승인·반려(검토 의견),
- * 완료된 건의 변경 전·후 비교, 가격 산식 변경 기록. 절차는 docs/02-process.md 2.5.
+ * 완료된 건의 변경 전·후 비교, 평가 초기화 기록, 가격 산식 변경 기록. 절차는 docs/02-process.md 2.5.
  */
 import { useState } from 'react'
 import { api } from '../../../api'
 import { useProjectContext } from '../../../app'
 import { ChangeRequestTable } from '../../../features/results/ChangeRequestTable'
+import { EvaluationResetsCard } from '../../../features/results/EvaluationResetsCard'
 import { NewChangeRequestModal } from '../../../features/results/NewChangeRequestModal'
 import { PriceFormulaChangesCard } from '../../../features/results/PriceFormulaChangesCard'
 import { ScoreChangeHistory } from '../../../features/results/ScoreChangeHistory'
@@ -53,6 +54,8 @@ export default function ChangesTab() {
           {(items) => <ScoreChangeHistory items={items.filter((item) => item.request.status === 'COMPLETED')} />}
         </QueryView>
       </Card>
+
+      <EvaluationResetsCard projectId={project.id} />
 
       <PriceFormulaChangesCard projectId={project.id} decimalPlaces={project.decimalPlaces} />
 

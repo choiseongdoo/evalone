@@ -37,7 +37,8 @@ export type ProposalDocType = 'PROPOSAL' | 'SUMMARY' | 'PRICE' | 'ETC'
 export type PledgeType = 'SECURITY' | 'CONFLICT'
 
 export type EvaluationStatus = 'DRAFT' | 'SUBMITTED' | 'REOPENED'
-export type ChangeRequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'COMPLETED'
+/** CANCELLED: 관리자가 그 위원의 평가를 초기화해 처리할 것이 없어짐 */
+export type ChangeRequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'COMPLETED' | 'CANCELLED'
 export type ResultVersionStatus = 'CONFIRMED' | 'CANCELLED'
 export type NegotiationStatus = 'WAITING' | 'IN_PROGRESS' | 'AGREED' | 'FAILED'
 
@@ -62,6 +63,7 @@ export const LABELS = {
     APPROVED: '재평가중',
     REJECTED: '반려',
     COMPLETED: '완료',
+    CANCELLED: '초기화로 종료',
   },
   resultVersionStatus: { CONFIRMED: '확정', CANCELLED: '취소' },
   negotiationStatus: { WAITING: '대기', IN_PROGRESS: '협상중', AGREED: '타결', FAILED: '결렬' },
@@ -241,6 +243,11 @@ export interface Project extends ProjectSettings {
   evalAt: IsoDateTime | null
   evalPlace: string | null
   status: ProjectStatus
+  /**
+   * 평가위원에게 게시 중인지. 개시하면 true이고, 관리자가 평가중·확정 상태에서 중지했다가 다시 시작할 수 있다.
+   * false면 평가위원은 사업명과 중지 안내만 본다. 입력한 평가는 그대로 남는다.
+   */
+  isPublished: boolean
   openedAt: IsoDateTime | null
   createdBy: Id
   createdAt: IsoDateTime
@@ -402,6 +409,38 @@ export interface QuantScore {
   basis: string | null
   enteredBy: Id
   updatedAt: IsoDateTime
+}
+
+/** 초기화한 평가표 한 장(업체 1곳)의 초기화 전 내용. 업체나 평가항목이 바뀌어도 읽을 수 있게 이름을 함께 둔다. */
+export interface EvaluationResetItem {
+  evaluationId: Id
+  projectVendorId: Id
+  vendorName: string
+  /** 초기화 전의 상태 */
+  status: EvaluationStatus
+  submittedAt: IsoDateTime | null
+  /** 입력되어 있던 정성 항목 수 */
+  filled: number
+  /**
+   * 초기화 전에 제출되어 있던 점수와 의견. 재평가 중이었으면 재평가를 승인한 시점의 값이다.
+   * 한 번도 제출하지 않은 평가는 관리자가 점수를 볼 수 없으므로 null이다.
+   */
+  submitted: {
+    overallComment: string | null
+    scores: { criterionId: Id; criterionName: string; gradeLabel: string | null; score: number; comment: string | null }[]
+  } | null
+}
+
+/** 관리자가 위원 한 명의 평가를 초기화한 기록. 추가만 가능하다. */
+export interface EvaluationReset {
+  id: Id
+  projectId: Id
+  projectEvaluatorId: Id
+  evaluatorName: string
+  reason: string
+  items: EvaluationResetItem[]
+  resetBy: Id
+  resetAt: IsoDateTime
 }
 
 // ---------------------------------------------------------------------------
@@ -577,6 +616,8 @@ export type AuditAction =
   | 'PRICE_FORMULA_UPDATE'
   | 'PROJECT_OPEN'
   | 'PROJECT_OPEN_CANCEL'
+  | 'PROJECT_PUBLISH_STOP'
+  | 'PROJECT_PUBLISH_START'
   | 'PROJECT_VENDOR_ADD'
   | 'PROJECT_VENDOR_REMOVE'
   | 'PROJECT_VENDOR_EXCLUDE'
@@ -596,6 +637,7 @@ export type AuditAction =
   | 'MANUAL_PRICE_SAVE'
   | 'EVALUATION_SUBMIT'
   | 'EVALUATION_RESUBMIT'
+  | 'EVALUATION_RESET'
   | 'CHANGE_REQUEST_CREATE'
   | 'CHANGE_REQUEST_APPROVE'
   | 'CHANGE_REQUEST_REJECT'

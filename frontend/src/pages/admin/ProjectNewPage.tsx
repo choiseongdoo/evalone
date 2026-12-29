@@ -46,15 +46,17 @@ function NewProjectForm({ departments, ownDepartmentId }: NewProjectFormProps) {
   function change(next: ProjectFormValue) {
     setForm(next)
     // 고친 입력란의 오류는 바로 지운다.
-    if (Object.keys(errors).length > 0) setErrors(remainingErrors(next, errors))
+    if (Object.keys(errors).length > 0) setErrors(remainingErrors(next, errors, { isNew: true }))
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    const found = validateProjectForm(form)
+    const found = validateProjectForm(form, { isNew: true })
     setErrors(found)
     if (Object.keys(found).length > 0) return
-    const result = await run(() => api.createProject(formToInput(form)), { successMessage: '사업을 등록했습니다.' })
+    const result = await run(() => api.createProject(formToInput(form)), {
+      successMessage: (project) => `사업을 등록했습니다. 사업번호는 ${project.code}입니다.`,
+    })
     if (!result.ok) return
     // 저장하는 동안 다른 메뉴를 눌러 두었으면 그리로 가고, 이미 떠났으면 그대로 둔다.
     if (unsaved.release()) return
@@ -101,6 +103,7 @@ function NewProjectForm({ departments, ownDepartmentId }: NewProjectFormProps) {
             onChange={change}
             errors={errors}
             status="DRAFT"
+            isNew
             departments={departments}
             departmentLockedReason={ownDepartmentId !== null ? '소속 부서의 사업으로 등록됩니다.' : undefined}
             busy={pending}

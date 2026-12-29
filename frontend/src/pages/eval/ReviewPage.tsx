@@ -32,6 +32,7 @@ export default function ReviewPage() {
 
   const sections = useMemo(() => buildSections(view.criteria), [view.criteria])
   const leaves = useMemo(() => leavesOf(sections), [sections])
+  const quantSections = useMemo(() => buildSections(view.quantCriteria), [view.quantCriteria])
   const vendors = vendorProgressList(view)
   const reevaluating = view.step === 'REEVALUATE'
   const targets = vendors.filter((vendor) => vendor.editable)
@@ -191,9 +192,31 @@ export default function ReviewPage() {
                 ))}
               </tr>
             </tbody>
+            {quantSections.map((section) => (
+              <tbody key={section.key}>
+                {section.title !== null && (
+                  <tr className="eval-review-section">
+                    <th scope="rowgroup" colSpan={2 + vendors.length}>
+                      {section.title}
+                    </th>
+                  </tr>
+                )}
+                {section.leaves.map((leaf) => (
+                  <tr key={leaf.id}>
+                    <th scope="row">{leaf.name}</th>
+                    <td className="is-right">{formatNumber(leaf.maxScore ?? 0)}</td>
+                    {vendors.length > 0 && (
+                      <td colSpan={vendors.length} className="is-center text-muted">
+                        정량평가(담당 부서 평가)
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            ))}
             <tfoot>
               <tr>
-                <th scope="row">합계</th>
+                <th scope="row">{quantSections.length > 0 ? '정성 합계' : '합계'}</th>
                 <td className="is-right">{formatNumber(view.qualMax)}</td>
                 {vendors.map((vendor) => (
                   <td key={vendor.projectVendorId} className="is-center">

@@ -56,6 +56,13 @@ async function session(browser, baseUrl, viewport, scenarioLabel, loginId) {
   return { context, page }
 }
 
+/** 같은 자료에서 다른 사용자로 바꿔 로그인한다. */
+async function switchUser(page, loginId) {
+  await page.getByRole('button', { name: '로그아웃', exact: true }).click()
+  await page.waitForURL(/\/login/)
+  await login(page, loginId)
+}
+
 /** 로그인과 비밀번호 변경: 두 화면군이 함께 쓴다. */
 async function commonShots(browser, baseUrl, viewport) {
   const width = viewport.width
@@ -174,6 +181,33 @@ async function adminShots(browser, baseUrl, viewport) {
   await page.goto(`${PROJECT}/progress`)
   await page.getByText(/제출 \d+ \/ \d+명/).first().waitFor()
   await shot(page, width, 'admin-08-progress')
+  await page.getByRole('button', { name: '평가위원1 위원의 평가 초기화' }).click()
+  await confirmDialog(page, '평가 초기화', '평가 초기화', '화면 확인')
+  await page.getByText('제출 4 / 7명').waitFor()
+  await page.goto(`${PROJECT}/changes`)
+  await page.locator('details summary').first().click()
+  await shot(page, width, 'admin-10-reset-records')
+  await switchUser(page, 'eval1')
+  await page.getByText('담당자가 평가를 초기화했습니다.').waitFor()
+  await shot(page, width, 'eval-03-after-reset')
+  await switchUser(page, 'eval2')
+  await page.waitForURL(/\/done$/)
+  await page.getByText('정량평가(담당 부서 평가)').first().waitFor()
+  await shot(page, width, 'eval-06-done')
+  await switchUser(page, 'admin1')
+  await page.goto(`${PROJECT}/info`)
+  await page.getByRole('button', { name: '게시 중지', exact: true }).click()
+  await confirmDialog(page, '게시 중지', '게시 중지', '화면 확인')
+  await page.getByRole('button', { name: '게시 시작', exact: true }).waitFor()
+  await page.locator('.ui-toast').first().waitFor({ state: 'hidden' })
+  await shot(page, width, 'admin-03-publish-stopped')
+  await page.goto('/admin/projects')
+  await page.locator('table tbody tr').first().waitFor()
+  await shot(page, width, 'admin-02-publish-stopped')
+  await switchUser(page, 'eval2')
+  await page.getByText('담당자가 평가를 잠시 멈췄습니다.').waitFor()
+  await shot(page, width, 'eval-suspended')
+  await switchUser(page, 'admin1')
   await page.goto(`${PROJECT}/results`)
   await page.getByRole('table', { name: '종합점수와 순위' }).waitFor()
   await shot(page, width, 'admin-09-results-preview')

@@ -14,7 +14,7 @@ SQLite 기준의 테이블 설계다. 상태 값과 집계 규칙의 의미는 [
 | 금액 | `INTEGER`, 원 단위 |
 | 점수 | `REAL`. 집계는 십진 연산으로 한다([2.4 소수점 처리](02-process.md#소수점-처리)). |
 | 선택값 | `TEXT`에 `CHECK (컬럼 IN (...))`를 건다. |
-| 삭제 | 사용자는 지우지 않고 정지하고, 부서는 지우지 않고 사용을 중지한다. 업체는 지우지 않는다. 평가가 시작된 사업과 그 하위 데이터는 지우지 않는다. 개시를 취소할 때 내용이 빈 평가표를 지우는 것만 예외다. |
+| 삭제 | 사용자는 지우지 않고 정지하고, 부서는 지우지 않고 사용을 중지한다. 업체는 지우지 않는다. 평가가 시작된 사업과 그 하위 데이터는 지우지 않는다. 개시를 취소할 때 내용이 빈 평가표를 지우는 것과, 평가를 초기화할 때 그 위원의 점수를 지우는 것(평가표 행은 남긴다)만 예외다. |
 
 ## 4.2 ERD
 
@@ -36,6 +36,7 @@ erDiagram
     project_evaluators ||--o{ pledges : "서약한다"
     project_evaluators ||--o{ evaluator_mails : "안내 메일"
     project_evaluators ||--o{ evaluations : "평가한다"
+    project_evaluators ||--o{ evaluation_resets : "평가 초기화 기록"
     project_vendors ||--o{ evaluations : "평가받는다"
     evaluations ||--o{ scores : "항목 점수"
     criteria ||--o{ scores : "대상 항목"
@@ -74,6 +75,7 @@ erDiagram
         TEXT name
         INTEGER department_id FK
         TEXT status
+        INTEGER is_published
         TEXT grade_input_mode
         TEXT trim_mode
         TEXT price_formula_json
@@ -189,6 +191,14 @@ erDiagram
         REAL old_score
         REAL new_score
     }
+    evaluation_resets {
+        INTEGER id PK
+        INTEGER project_id FK
+        INTEGER project_evaluator_id FK
+        TEXT reason
+        TEXT items_json
+        TEXT reset_at
+    }
     result_versions {
         INTEGER id PK
         INTEGER project_id FK
@@ -274,7 +284,7 @@ erDiagram
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
 | id | INTEGER | PK | |
-| code | TEXT | 필수, UNIQUE | 사업번호 |
+| code | TEXT | 필수, UNIQUE | 사업번호. 비워서 등록하면 서버가 등록과 같은 트랜잭션에서 "연도 네 자리 + 연번 네 자리"로 정한다([2.2 가](02-process.md#가-사업-준비-관리자)) |
 | name | TEXT | 필수 | 사업명 |
 | department_id | INTEGER | 필수, FK departments | 발주부서. 부서관리자의 접근 범위를 정한다. 준비 상태에서 전체관리자만 바꿀 수 있다. |
 | description | TEXT | | 사업 개요 |
@@ -283,6 +293,7 @@ erDiagram
 | eval_at | TEXT | | 평가 일시 |
 | eval_place | TEXT | | 평가 장소 |
 | status | TEXT | 필수, `DRAFT` / `OPEN` / `CONFIRMED`, 기본 `DRAFT` | 사업 상태 |
+| is_published | INTEGER | 필수, 기본 1 | 0이면 게시 중지. 평가위원의 입력, 점검, 제출, 제안서 열람, 변경 요청, 출력 요청을 거부하고, 조회에는 사업명과 일정만 담아 중지 상태로 답한다. 개시한 뒤에만 바꿀 수 있고, 개시하거나 개시를 취소하면 1로 되돌린다. |
 | total_score | REAL | 필수, 기본 100 | 사업 총점. 최하위 항목 배점 합계와 같아야 개시된다. |
 | grade_input_mode | TEXT | 필수, `RATIO` / `SCORE`, 기본 `RATIO` | 평가등급의 점수를 정하는 방법. 배점 대비 비율 / 문항별 점수 |
 | comment_required | INTEGER | 필수, 기본 1 | 업체별 종합의견 필수 여부 |
@@ -484,7 +495,26 @@ erDiagram
 | overall_comment | TEXT | | 종합의견 |
 | saved_at | TEXT | | 마지막 임시저장 시각 |
 | submitted_at | TEXT | | 마지막 제출 시각 |
-| submit_count | INTEGER | 필수, 기본 0 | 제출 횟수. 2 이상이면 재평가가 있었다. |
+| submit_count | INTEGER | 필수, 기본 0 | 제출 횟수. 2 이상이면 재평가가 있었다. 평가를 초기화하면 0으로 되돌린다. |
+
+평가를 초기화해도 행은 지우지 않고 내용이 빈 `DRAFT`로 되돌린다. `change_requests`가 이 행을 가리키기 때문이다. 이때 `saved_at`도 비우며, `saved_at`이 빈 `DRAFT`는 미시작으로 본다.
+
+#### evaluation_resets — 평가 초기화 기록
+
+관리자가 위원 한 명의 평가를 초기화한 기록이다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | INTEGER | PK | |
+| project_id | INTEGER | 필수, FK projects | |
+| project_evaluator_id | INTEGER | 필수, FK project_evaluators | 초기화한 위원 |
+| evaluator_name | TEXT | 필수 | 당시 성명 |
+| reason | TEXT | 필수 | 초기화 사유 |
+| items_json | TEXT | 필수, JSON | 업체별 초기화 전 내용: 평가 id, 업체 id와 업체명, 상태, 제출 시각, 입력한 항목 수, 제출된 점수와 의견(항목명, 등급명 포함). 제출한 적이 없으면 점수와 의견은 NULL. 평가 id에는 외래키를 걸지 않는다. 개시를 취소하면 빈 평가표가 지워지기 때문이다. |
+| reset_by | INTEGER | 필수, FK users | 초기화한 관리자 |
+| reset_at | TEXT | 필수 | |
+
+추가만 가능하다. 수정과 삭제는 트리거로 막는다([4.4](#44-db에서-강제하는-규칙)).
 
 #### scores — 정성평가 항목 점수
 
@@ -525,12 +555,12 @@ erDiagram
 | evaluation_id | INTEGER | 필수, FK evaluations | 대상 평가 |
 | requested_by | INTEGER | 필수, FK users | 요청자(평가위원 본인 또는 관리자) |
 | reason | TEXT | 필수 | 요청 사유 |
-| status | TEXT | 필수, `REQUESTED` / `APPROVED` / `REJECTED` / `COMPLETED` | 요청 상태 |
+| status | TEXT | 필수, `REQUESTED` / `APPROVED` / `REJECTED` / `COMPLETED` / `CANCELLED` | 요청 상태. `CANCELLED`는 평가를 초기화해 끝난 것 |
 | requested_at | TEXT | 필수 | |
 | reviewed_by | INTEGER | FK users | 승인·반려한 관리자. 요청자와 달라야 한다. |
 | review_comment | TEXT | | 검토 의견. 승인·반려 시 필수 |
 | reviewed_at | TEXT | | |
-| completed_at | TEXT | | 다시 제출한 시각 |
+| completed_at | TEXT | | 다시 제출한 시각. `CANCELLED`면 초기화한 시각 |
 | reopen_snapshot | TEXT | JSON | 승인한 시점의 평가 내용(종합의견, 항목별 등급·점수·의견). `APPROVED`, `COMPLETED`면 필수. 다시 제출할 때 이 값과 견주어 `score_changes`를 만든다. |
 
 한 평가에 진행 중인 요청은 1건이다: `UNIQUE (evaluation_id) WHERE status IN ('REQUESTED', 'APPROVED')`.
@@ -628,9 +658,10 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 
 | 규칙 | 방법 |
 |---|---|
-| 변경이력, 접속·변경 기록, 안내 메일 기록은 추가만 가능(수정·삭제 불가) | `score_changes`, `price_formula_changes`, `audit_logs`, `evaluator_mails`에 `BEFORE UPDATE`, `BEFORE DELETE` 트리거를 두고 `RAISE(ABORT, ...)` |
+| 변경이력, 접속·변경 기록, 안내 메일 기록, 평가 초기화 기록은 추가만 가능(수정·삭제 불가) | `score_changes`, `price_formula_changes`, `audit_logs`, `evaluator_mails`, `evaluation_resets`에 `BEFORE UPDATE`, `BEFORE DELETE` 트리거를 두고 `RAISE(ABORT, ...)` |
 | 확정된 사업의 가격 산식 수정 불가 | `projects`의 `BEFORE UPDATE OF price_formula_json` 트리거에서 `OLD.status = 'CONFIRMED'`면 `RAISE(ABORT, ...)` |
 | 제출된 평가의 점수와 의견은 수정 불가 | `scores`의 `BEFORE INSERT / UPDATE / DELETE` 트리거에서 `evaluations.status = 'SUBMITTED'`면 `RAISE(ABORT, ...)`. `evaluations.overall_comment`의 변경과 제출된 `evaluations` 행의 삭제도 같은 방법으로 막는다. |
+| 기록 없는 평가 초기화 불가 | `evaluations`의 `BEFORE UPDATE OF status` 트리거에서 `SUBMITTED`나 `REOPENED`를 `DRAFT`로 바꾸려 하면, 그 평가 id와 지금의 `submitted_at`이 든 `evaluation_resets` 행이 있는지 보고 없으면 `RAISE(ABORT, ...)`. 그래서 초기화는 기록 추가 → 평가를 `DRAFT`로 변경 → 점수와 의견 삭제 순서로 한다. |
 | 평가 개시 후 평가기준 수정 불가 | `criteria`, `grade_levels`, `criterion_grade_scores`의 `BEFORE INSERT / UPDATE / DELETE` 트리거에서 `projects.status <> 'DRAFT'`면 `RAISE(ABORT, ...)` |
 | 평가 개시 후 집계 설정과 발주부서 수정 불가 | `projects`의 `BEFORE UPDATE` 트리거에서 `OLD.status <> 'DRAFT'`이고 `total_score`, `grade_input_mode`, `comment_required`, `trim_mode`, `decimal_places`, `rounding_mode`, `tie_break_rule`, `negotiation_threshold_rate`, `department_id` 중 하나라도 달라지면(`OLD.x IS NOT NEW.x`) `RAISE(ABORT, ...)`. 추정가격, 사업예산, 평가 일시·장소는 평가중에 바꿀 수 있어 넣지 않는다. |
 | 평가가 시작된 사업은 삭제 불가 | `projects`의 `BEFORE DELETE` 트리거에서 `OLD.status <> 'DRAFT'`면 `RAISE(ABORT, ...)` |
@@ -645,7 +676,7 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 
 **DB가 막지 못하는 것** — SQLite에는 사용자별로 행을 가리는 기능이 없다. "부서관리자는 소속 부서 사업만"이라는 범위는 API가 막는다. 사업이나 딸린 자료를 id로 찾는 코드를 한곳에 모으고, 그 안에서 `projects.department_id`를 견주어 다르면 없는 자료로 처리한다. 화면마다 따로 검사하면 빠뜨리는 곳이 생긴다.
 
-평가 개시와 개시 취소, 최종제출, 변경 요청 승인, 재평가 후 다시 제출, 결과 확정은 여러 테이블을 함께 바꾸므로 각각 하나의 트랜잭션으로 처리한다.
+평가 개시와 개시 취소, 최종제출, 변경 요청 승인, 재평가 후 다시 제출, 평가 초기화, 결과 확정은 여러 테이블을 함께 바꾸므로 각각 하나의 트랜잭션으로 처리한다.
 
 ## 4.5 인덱스
 
@@ -663,7 +694,7 @@ API에서 검사하는 것과 별개로, 아래는 DB 제약으로도 막는다.
 ## 4.6 설계 메모
 
 - **집계 결과는 확정 전에는 저장하지 않는다.** 화면을 열 때마다 제출된 평가로 계산한다. 저장해 두면 점수가 바뀔 때마다 다시 맞춰야 하고, 어긋날 위험이 생긴다. 확정할 때만 `result_versions`, `result_items`에 저장한다.
-- **"미시작" 상태는 행이 없는 것으로 표현한다.** `evaluations` 행은 평가위원이 그 업체에 처음 입력할 때 만든다.
+- **"미시작" 상태는 행이 없는 것으로 표현한다.** `evaluations` 행은 평가위원이 그 업체에 처음 입력할 때 만든다. 평가를 초기화해 내용이 빈 행도 미시작으로 본다.
 - **업체는 마스터(`vendors`)와 참가(`project_vendors`)로 나눈다.** 같은 업체가 여러 사업에 참가해도 기본정보를 한 번만 관리한다.
 - **배정 위원과 업체의 부서는 따로 두지 않는다.** 사업에 딸린 자료의 부서는 언제나 `projects.department_id`로 정한다. 두 곳에 두면 어긋날 수 있다.
 - **문항별 등급 점수는 `criteria`의 JSON이 아니라 표로 둔다.** 등급을 지우거나 배점을 바꿀 때 외래키와 제약으로 짝이 맞는지 볼 수 있다.

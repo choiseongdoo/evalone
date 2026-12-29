@@ -47,6 +47,7 @@ export default function EvalProjectLayout() {
 function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id }) {
   const location = useLocation()
   const validId = Number.isInteger(projectId) && projectId > 0
+  const [saveLine] = useState(() => openSaveLine(userId, projectId))
 
   // 읽는 사이에 저장이 끝났으면 읽은 것이 저장 전의 값일 수 있으므로 다시 읽는다.
   const saveCount = useRef(0)
@@ -54,9 +55,11 @@ function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id 
     for (;;) {
       const before = saveCount.current
       const data = await api.getMyProject(projectId)
-      if (before === saveCount.current) return data
+      if (before !== saveCount.current) continue
+      saveLine.noteReset(data.resetAt)
+      return data
     }
-  }, [projectId])
+  }, [projectId, saveLine])
   const query = useApiQuery(loadLatest, [projectId], { enabled: validId })
 
   // 저장 API가 돌려준 자료를 바로 쓴다. 서버에서 새로 불러오면(query.data가 바뀌면) 그쪽을 쓴다.
@@ -70,17 +73,18 @@ function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id 
     (next: MyProjectView) => {
       if (next.project.id !== projectId) return
       saveCount.current += 1
+      saveLine.noteReset(next.resetAt)
       setLocal(next)
     },
-    [projectId],
+    [projectId, saveLine],
   )
   const view = local !== null && local.project.id === projectId ? local : query.data
 
-  const [saveLine] = useState(() => openSaveLine(userId, projectId))
   useEffect(() => saveLine.attach(setView), [saveLine, setView])
   // 다른 탭에서 제출했거나 평가가 끝난 업체에 남은 저장은 보낼 수 없으므로 버린다.
   useEffect(() => {
-    if (view === undefined) return
+    // 게시가 중지된 동안에는 업체를 받지 않는다. 다시 시작하면 이어서 저장할 수 있게 남은 저장을 버리지 않는다.
+    if (view === undefined || view.step === 'SUSPENDED') return
     const open = new Set(vendorProgressList(view).flatMap((row) => (row.editable ? [String(row.projectVendorId)] : [])))
     saveLine.setOpen((scope) => open.has(scope))
   }, [saveLine, view])
@@ -142,12 +146,27 @@ function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id 
         평가를 진행할 수 없습니다. 궁금한 점은 구매 담당자에게 문의해 주세요.
       </Notice>
     )
+  } else if (view.step === 'SUSPENDED') {
+    body = (
+      <Notice tone="warning" title="담당자가 평가를 잠시 멈췄습니다.">
+        저장된 내용은 그대로 남아 있습니다. 다시 시작하면 이 화면에서 멈춘 곳부터 이어서 할 수 있습니다. 궁금한 점은 구매 담당자에게 문의해 주세요.
+      </Notice>
+    )
   } else if (!isRouteAllowed(view, route, projectVendorId)) {
     // 지금 단계에 맞지 않는 주소: 이어서 할 화면으로 보낸다.
     const target = resumePath(view)
     body = target === null || target === location.pathname ? null : <Navigate to={target} replace />
   } else {
-    body = <Outlet context={context} />
+    body = (
+      <>
+        {view.resetAt !== null && (
+          <Notice tone="warning" title="담당자가 평가를 초기화했습니다." className="eval-reset-notice no-print">
+            {formatDateTimeLong(view.resetAt)}에 앞서 입력한 점수와 의견이 모두 지워졌습니다. 처음부터 다시 평가한 뒤 최종제출해 주세요.
+          </Notice>
+        )}
+        <Outlet context={context} />
+      </>
+    )
   }
 
   return (
@@ -162,7 +181,7 @@ function ProjectFrame({ userId, projectId }: { userId: Id | null; projectId: Id 
             {view.project.evalPlace !== null && <>장소 {view.project.evalPlace}</>}
           </p>
         )}
-        {view.step !== 'EXCLUDED' && (
+        {view.step !== 'EXCLUDED' && view.step !== 'SUSPENDED' && (
           <Stepper
             label="평가 단계"
             className="eval-stepper"

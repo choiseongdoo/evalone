@@ -29,7 +29,12 @@ export function OpenProjectCard({ summary }: { summary: ProjectSummary }) {
         </Link>
       }
       description={`사업번호 ${project.code} · ${summary.departmentName} · 평가 일시 ${formatDateTime(project.evalAt, '미정')}`}
-      actions={<StatusBadge kind="projectStatus" value={project.status} />}
+      actions={
+        <>
+          <StatusBadge kind="projectStatus" value={project.status} />
+          {!project.isPublished && <Badge tone="warning">게시 중지</Badge>}
+        </>
+      }
       footer={
         <div className="row">
           <ButtonLink to={paths.admin.project(project.id, 'progress')} size="sm">

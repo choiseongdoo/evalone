@@ -108,7 +108,14 @@ export function buildEvaluationSheetPage(sheet: EvaluationSheet, stamp: PrintSta
     cells.push({ kind: 'number', value: score?.score ?? null }, orDash(score?.comment))
     return { cells }
   })
-  const totalCells: DocCell[] = ['합계', '', { kind: 'number', value: sheet.qualMax }]
+  // 정량 항목은 담당 부서가 평가하므로 항목과 배점만 싣는다. 가격 항목은 평가표에 싣지 않는다.
+  for (const { criterion, section, item } of criterionRows(sheet.quantCriteria)) {
+    const cells: DocCell[] = [section, item, { kind: 'number', value: criterion.maxScore }]
+    if (byGrade) cells.push('-')
+    cells.push('-', '정량평가(담당 부서 평가)')
+    rows.push({ cells })
+  }
+  const totalCells: DocCell[] = [sheet.quantCriteria.length > 0 ? '정성 합계' : '합계', '', { kind: 'number', value: sheet.qualMax }]
   if (byGrade) totalCells.push('')
   totalCells.push({ kind: 'number', value: sheet.total }, '')
   rows.push({ cells: totalCells, bold: true })

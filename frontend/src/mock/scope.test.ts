@@ -82,6 +82,7 @@ const SCOPED: [Method, (ids: Ids, ownProject: number) => unknown[]][] = [
   ['checkOpen', (ids) => [ids.project]],
   ['openProject', (ids) => [ids.project]],
   ['cancelOpen', (ids) => [ids.project]],
+  ['setPublished', (ids) => [ids.project, false, '사유']],
   ['listProjectVendors', (ids) => [ids.project]],
   ['addProjectVendor', (ids) => [ids.project, 1]],
   ['removeProjectVendor', (ids) => [ids.projectVendor]],
@@ -113,6 +114,8 @@ const SCOPED: [Method, (ids: Ids, ownProject: number) => unknown[]][] = [
   ['getResults', (ids) => [ids.project]],
   ['getResultVersion', (ids) => [ids.resultVersion]],
   ['getEvaluationSheet', (ids) => [ids.evaluation]],
+  ['resetEvaluations', (ids) => [ids.projectEvaluator, '사유']],
+  ['listEvaluationResets', (ids) => [ids.project]],
   ['confirmResults', (ids) => [ids.project]],
   ['cancelConfirm', (ids) => [ids.project, '사유']],
   ['updateNegotiation', (ids) => [ids.resultItem, { status: 'IN_PROGRESS', note: null }]],
@@ -296,7 +299,7 @@ describe('부서관리자의 접근 범위', () => {
 
   it('목록, 대시보드, 변경 요청, 이름 조회에 다른 부서의 것이 섞이지 않는다', async () => {
     const { browser, admin, dept1, dept2, ownProject } = await openScoped()
-    const secrets = ['학사정보시스템', '2027-001', '전산원위원', '전체관리자', '부서관리자1', '다시 보고 싶습니다']
+    const secrets = ['학사정보시스템', '20270001', '전산원위원', '전체관리자', '부서관리자1', '다시 보고 싶습니다']
     const responses = [
       await dept2.listProjects(),
       await dept2.getDashboard(),
@@ -341,9 +344,9 @@ describe('부서관리자의 접근 범위', () => {
     expect(await dept2.updateProject(ownProject, { ...own, name: '고친 이름' })).toMatchObject({ name: '고친 이름', departmentId: 1 })
 
     // 자기 사업의 번호와 겹칠 때나 다른 부서 사업의 번호와 겹칠 때나 문장이 같다.
-    const other = await expectApiError(dept2.createProject({ ...BASIC, code: '2027-001' }), 'VALIDATION')
+    const other = await expectApiError(dept2.createProject({ ...BASIC, code: '20270001' }), 'VALIDATION')
     const mine = await expectApiError(dept2.createProject({ ...BASIC, code: '2027-100' }), 'VALIDATION')
-    expect(other.message.replace('2027-001', '')).toBe(mine.message.replace('2027-100', ''))
+    expect(other.message.replace('20270001', '')).toBe(mine.message.replace('2027-100', ''))
     expect(other.message).not.toMatch(/이미|다른 부서/)
 
     // 전체관리자는 준비 상태에서 부서를 바꿀 수 있고, 바꾸면 보이는 사람도 바뀐다.

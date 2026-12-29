@@ -38,6 +38,8 @@ interface Job<T> {
   key: string
   patch: SavePatch
   send: (patch: SavePatch) => Promise<T>
+  /** 이 값을 적은 화면이 알고 있던 평가 초기화 시각(MyProjectView.resetAt) */
+  resetAt: string | null
   /** 한 번 실패한 값이 들어 있음. 다시 보내는 동안에도 저장에 성공할 때까지 남는다. */
   retry?: boolean
   /** 사용자가 버리기로 한 값. 이미 보낸 저장이라 거둘 수 없지만, 실패하면 남기지 않는다. */
@@ -61,6 +63,11 @@ export interface SaveLine<T> {
   enter: (scope: string) => () => void
   /** 고칠 수 있는 scope를 알린다. 제출한 업체처럼 닫힌 곳의 저장은 받아 주지 않으므로 버린다. */
   setOpen: (isOpen: (scope: string) => boolean) => void
+  /**
+   * 화면이 읽은 평가 초기화 시각(MyProjectView.resetAt)을 알린다. 그 초기화 전의 화면에서 적은 저장을 모두 버린다.
+   * 초기화 전에 적은 값이 다시 저장되지 않게, 읽은 자료를 화면에 반영하기 전에 부른다.
+   */
+  noteReset: (resetAt: string | null) => void
   /** delayMs 뒤에 patch를 저장한다. 같은 key로 아직 저장하지 못한 patch가 있으면 그 위에 덮어 합친다. */
   schedule: (job: Job<T>, delayMs: number) => void
   /** 아직 보내지 않은 값을 버린다. fields를 주면 그 값만 버리고 나머지는 저장한다. */
@@ -122,14 +129,14 @@ export function createSaveLine<T>({ isOwner, onAttach, onFinish }: SaveLineOptio
   }
 
   /** 아직 보내지 않은 저장을 고르는 것만 남긴다. */
-  function keepOnly(keep: (scope: string) => boolean) {
+  function keepOnly(keep: (row: Job<T>) => boolean) {
     for (const [id, entry] of waiting) {
-      if (keep(entry.scope)) continue
+      if (keep(entry)) continue
       clearTimeout(entry.timer)
       waiting.delete(id)
     }
-    queue = queue.filter((row) => keep(row.scope))
-    for (const [id, row] of failed) if (!keep(row.scope)) failed.delete(id)
+    queue = queue.filter(keep)
+    for (const [id, row] of failed) if (!keep(row)) failed.delete(id)
   }
 
   async function sendOne(job: Job<T>): Promise<void> {
@@ -182,14 +189,15 @@ export function createSaveLine<T>({ isOwner, onAttach, onFinish }: SaveLineOptio
     onFinish?.()
   }
 
-  function enqueue({ scope, key, patch, send, retry }: Job<T>) {
+  function enqueue({ scope, key, patch, send, resetAt, retry }: Job<T>) {
     const queued = queue.find((row) => row.scope === scope && row.key === key)
     if (queued) {
       queued.patch = { ...queued.patch, ...patch }
       queued.send = send
+      queued.resetAt = resetAt
       queued.retry ||= retry
     } else {
-      queue.push({ scope, key, patch, send, retry })
+      queue.push({ scope, key, patch, send, resetAt, retry })
     }
     worker ??= work()
   }
@@ -275,10 +283,17 @@ export function createSaveLine<T>({ isOwner, onAttach, onFinish }: SaveLineOptio
     },
     setOpen(next) {
       isOpen = next
-      keepOnly(isOpen)
+      keepOnly((row) => isOpen(row.scope))
       publish()
     },
-    schedule({ scope, key, patch, send }, delayMs) {
+    noteReset(resetAt) {
+      if (resetAt === null) return
+      const isOld = (row: Job<T>) => row.resetAt === null || row.resetAt < resetAt
+      keepOnly((row) => !isOld(row))
+      if (sending !== null && isOld(sending)) sending.abandoned = true
+      publish()
+    },
+    schedule({ scope, key, patch, send, resetAt }, delayMs) {
       const id = idOf({ scope, key })
       const previous = waiting.get(id)
       if (previous) clearTimeout(previous.timer)
@@ -294,7 +309,7 @@ export function createSaveLine<T>({ isOwner, onAttach, onFinish }: SaveLineOptio
         },
         Math.max(0, Math.min(delayMs, since + MAX_WAIT_MS - Date.now())),
       )
-      waiting.set(id, { scope, key, patch: merged, send, retry, timer, since })
+      waiting.set(id, { scope, key, patch: merged, send, resetAt, retry, timer, since })
       publish()
     },
     cancel(scope, key, fields) {

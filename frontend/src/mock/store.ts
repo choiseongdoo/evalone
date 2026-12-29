@@ -12,6 +12,7 @@ import type {
   Criterion,
   Department,
   Evaluation,
+  EvaluationReset,
   EvaluatorMail,
   GradeLevel,
   Id,
@@ -122,6 +123,8 @@ export interface Db {
   evaluations: Evaluation[]
   scores: Score[]
   quantScores: QuantScore[]
+  /** 추가만 가능하다. */
+  evaluationResets: EvaluationReset[]
   changeRequests: ChangeRequest[]
   scoreChanges: ScoreChange[]
   resultVersions: ResultVersion[]
@@ -155,6 +158,7 @@ export function emptyDb(): Db {
     evaluations: [],
     scores: [],
     quantScores: [],
+    evaluationResets: [],
     changeRequests: [],
     scoreChanges: [],
     resultVersions: [],
@@ -180,7 +184,10 @@ export function parseDb(raw: string | null): Db | null {
     const parsed = JSON.parse(raw) as Partial<Db> | null
     if (parsed === null || typeof parsed !== 'object' || parsed.schemaVersion !== 2) return null
     // 빠진 테이블이 있어도 읽을 수 있게 빈 값으로 채운다.
-    return { ...emptyDb(), ...parsed } as Db
+    const db = { ...emptyDb(), ...parsed } as Db
+    // 게시 중지 기능이 생기기 전에 저장한 사업은 게시 중으로 본다.
+    for (const project of db.projects) project.isPublished ??= true
+    return db
   } catch {
     return null
   }
@@ -219,7 +226,7 @@ function assertUnique<T>(rows: T[], keyOf: (row: T) => string | null, message: s
   }
 }
 
-const APPEND_ONLY_TABLES = ['scoreChanges', 'priceFormulaChanges', 'evaluatorMails', 'resultExtras', 'auditLogs'] as const
+const APPEND_ONLY_TABLES = ['scoreChanges', 'evaluationResets', 'priceFormulaChanges', 'evaluatorMails', 'resultExtras', 'auditLogs'] as const
 
 const SETTING_KEYS = [
   'departmentId',
@@ -309,11 +316,30 @@ function assertEvaluatorDepartments(prev: Db, next: Db): void {
 }
 
 /**
+ * 제출된 평가가 규칙대로 초기화되었는지: 지운 점수와 의견을 이번에 추가한 초기화 기록이 빠짐없이 담고 있고,
+ * 평가는 아무것도 없는 처음 상태여야 한다.
+ */
+function isRecordedReset(prev: Db, next: Db, before: Evaluation, after: Evaluation): boolean {
+  const item = next.evaluationResets
+    .slice(prev.evaluationResets.length)
+    .flatMap((row) => row.items)
+    .find((row) => row.evaluationId === before.id)
+  if (item === undefined || item.submitted === null) return false
+  if (after.status !== 'DRAFT' || after.overallComment !== null || next.scores.some((row) => row.evaluationId === before.id)) return false
+  const values = (rows: { criterionId: Id; score: number; comment: string | null }[]) =>
+    rows.map((row) => [row.criterionId, row.score, row.comment]).sort((a, b) => Number(a[0]) - Number(b[0]))
+  return (
+    item.submitted.overallComment === before.overallComment &&
+    same(values(item.submitted.scores), values(prev.scores.filter((row) => row.evaluationId === before.id)))
+  )
+}
+
+/**
  * 저장 직전에 부른다. prev는 저장되어 있던 자료, next는 저장하려는 자료다.
  * docs/04-erd.md 4.4의 규칙을 하나라도 어기면 StorageRuleError를 던지고 저장하지 않는다.
  */
 export function assertStorageRules(prev: Db, next: Db): void {
-  // 1. 변경이력, 가격 산식 변경 기록, 안내 메일 기록, 확정 시점 값, 접속·변경 기록은 추가만 할 수 있다.
+  // 1. 변경이력, 평가 초기화 기록, 가격 산식 변경 기록, 안내 메일 기록, 확정 시점 값, 접속·변경 기록은 추가만 할 수 있다.
   for (const table of APPEND_ONLY_TABLES) {
     const before: unknown[] = prev[table]
     const after: unknown[] = next[table]
@@ -342,7 +368,7 @@ export function assertStorageRules(prev: Db, next: Db): void {
     }
   }
 
-  // 3. 제출된 평가의 점수와 종합의견은 바꿀 수 없다(재평가는 승인으로 REOPENED가 된 뒤에만).
+  // 3. 제출된 평가의 점수와 종합의견은 바꿀 수 없다(재평가는 승인으로 REOPENED가 된 뒤에만). 관리자의 초기화만 예외다.
   const prevScores = groupBy(prev.scores, (score) => score.evaluationId)
   const nextScores = groupBy(next.scores, (score) => score.evaluationId)
   const nextEvaluations = new Map(next.evaluations.map((evaluation) => [evaluation.id, evaluation]))
@@ -350,6 +376,8 @@ export function assertStorageRules(prev: Db, next: Db): void {
     if (evaluation.status !== 'SUBMITTED') continue
     const after = nextEvaluations.get(evaluation.id)
     if (after === undefined) throw new StorageRuleError('evaluations: 제출된 평가는 삭제할 수 없습니다.')
+    if (isRecordedReset(prev, next, evaluation, after)) continue
+    if (after.status === 'DRAFT') throw new StorageRuleError('evaluations: 제출된 평가는 초기화 기록 없이 되돌릴 수 없습니다.')
     if (
       !same(prevScores.get(evaluation.id) ?? [], nextScores.get(evaluation.id) ?? []) ||
       evaluation.overallComment !== after.overallComment

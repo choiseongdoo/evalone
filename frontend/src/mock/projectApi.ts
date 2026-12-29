@@ -4,6 +4,7 @@
  */
 import type { AdminProjectApi, CriterionInput, GradeSettingsInput, ProjectBasicInput } from '../api/contract'
 import { criteriaTotals, leafCriteria, manualPriceScoreOf } from '../domain/scoring'
+import { nextProjectCode } from '../domain/projectCode'
 import { canEvaluateFor } from '../domain/types'
 import type { Criterion, GradeInputMode, GradeLevel, Id, PriceFormula, Project } from '../domain/types'
 import { assertFormulaValid, normalizeFormula } from './authApi'
@@ -207,6 +208,12 @@ export function createProjectApi(ctx: Ctx): AdminProjectApi {
         const scope = requireAdmin(ctx, db)
         const { me } = scope
         const fields = basicFields(input)
+        if (fields.code === '') {
+          // 번호는 부서와 관계없이 시스템 전체에서 하나로 이어 매긴다.
+          const code = nextProjectCode(db.projects.map((row) => row.code), ctx.now())
+          if (code === null) fail('CONFLICT', '올해의 사업번호를 모두 썼습니다. 사업번호를 직접 입력해 주세요.')
+          fields.code = code
+        }
         if (scope.departmentId !== null && fields.departmentId !== scope.departmentId) {
           fail('FORBIDDEN', '부서관리자는 소속 부서의 사업만 등록할 수 있습니다.')
         }
@@ -217,6 +224,7 @@ export function createProjectApi(ctx: Ctx): AdminProjectApi {
           id: nextId(db, 'projects'),
           ...fields,
           status: 'DRAFT',
+          isPublished: true,
           openedAt: null,
           createdBy: me.id,
           createdAt: now,
@@ -635,9 +643,32 @@ export function createProjectApi(ctx: Ctx): AdminProjectApi {
           fail('CHECK_FAILED', `개시 전 점검에서 ${failed.length}건이 통과하지 못해 평가를 개시할 수 없습니다.`, failed)
         }
         project.status = 'OPEN'
+        project.isPublished = true
         project.openedAt = ctx.iso()
         project.updatedAt = project.openedAt
         audit(ctx, db, me, 'PROJECT_OPEN', { projectId, entityType: 'projects', entityId: projectId })
+        return clone(project)
+      })
+    },
+
+    async setPublished(projectId, published, reason) {
+      return ctx.write((db) => {
+        const scope = requireAdmin(ctx, db)
+        const project = scope.project(projectId)
+        if (project.status === 'DRAFT') fail('CONFLICT', '평가를 개시한 사업에서만 게시를 중지하거나 시작할 수 있습니다.')
+        if (typeof published !== 'boolean') fail('VALIDATION', '게시를 중지할지 시작할지 선택해 주세요.')
+        if (project.isPublished === published) {
+          fail('CONFLICT', published ? '이미 평가위원에게 게시 중인 사업입니다.' : '이미 게시를 중지한 사업입니다.')
+        }
+        if (!published && isBlank(reason)) fail('VALIDATION', '게시를 중지하는 사유를 적어 주세요.')
+        project.isPublished = published
+        project.updatedAt = ctx.iso()
+        audit(ctx, db, scope.me, published ? 'PROJECT_PUBLISH_START' : 'PROJECT_PUBLISH_STOP', {
+          projectId,
+          entityType: 'projects',
+          entityId: projectId,
+          after: isBlank(reason) ? undefined : { reason: clean(reason) },
+        })
         return clone(project)
       })
     },
@@ -655,6 +686,10 @@ export function createProjectApi(ctx: Ctx): AdminProjectApi {
             (row.status !== 'DRAFT' || !isBlank(row.overallComment) || scoresOf(db, row.id).length > 0),
         )
         if (hasContent) fail('CONFLICT', '평가위원이 이미 평가를 입력해 개시를 취소할 수 없습니다.')
+        // 평가를 초기화한 뒤에도 변경 요청 기록은 남아 있고, 그 기록이 가리키는 평가표를 지울 수 없다.
+        if (db.changeRequests.some((row) => evaluationIds.has(row.evaluationId))) {
+          fail('CONFLICT', '변경 요청 기록이 있는 사업은 개시를 취소할 수 없습니다.')
+        }
         // 입력했다가 지워 내용이 없는 평가표 행은 남기지 않는다.
         db.evaluations = db.evaluations.filter((row) => !evaluationIds.has(row.id))
         // 준비 상태에서 업체 구성이 바뀔 수 있으므로 이해충돌 확인서는 다시 받는다. 보안서약서는 그대로 유효하다.
@@ -664,6 +699,7 @@ export function createProjectApi(ctx: Ctx): AdminProjectApi {
         )
         for (const pledge of voided) pledge.voidedAt = ctx.iso()
         project.status = 'DRAFT'
+        project.isPublished = true
         project.openedAt = null
         project.updatedAt = ctx.iso()
         audit(ctx, db, me, 'PROJECT_OPEN_CANCEL', {

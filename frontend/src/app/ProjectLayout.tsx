@@ -7,7 +7,7 @@ import { Link, Outlet, useLocation, useParams } from 'react-router'
 import { api } from '../api'
 import { ApiError } from '../api/contract'
 import { useApiQuery } from '../hooks/useApiQuery'
-import { StatusBadge } from '../ui/Badge'
+import { Badge, StatusBadge } from '../ui/Badge'
 import { Button, ButtonLink } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { formatDateTime } from '../ui/format'
@@ -85,6 +85,7 @@ export function ProjectLayout() {
           <div className="app-project__title">
             <h1>{project.name}</h1>
             <StatusBadge kind="projectStatus" value={project.status} />
+            {!project.isPublished && <Badge tone="warning">게시 중지</Badge>}
           </div>
           <div className="app-project__meta">
             <span>사업번호 {project.code}</span>

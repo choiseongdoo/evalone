@@ -47,6 +47,7 @@ function RequestItem({ row }: { row: ChangeRequestView }) {
           <p className="eval-request__text">반려 사유: {request.reviewComment ?? '(적혀 있지 않음)'}</p>
         </>
       )}
+      {request.status === 'CANCELLED' && <p>담당자가 평가를 초기화해 이 요청은 끝났습니다.</p>}
       {request.status === 'COMPLETED' && <p>{formatDateTimeLong(request.completedAt)}에 다시 제출해 처리가 끝났습니다.</p>}
     </li>
   )

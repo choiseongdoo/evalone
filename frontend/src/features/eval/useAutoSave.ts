@@ -1,7 +1,7 @@
 /**
  * 평가 화면이 저장 줄(saveLine)을 쓰는 훅. 입력할 때마다 자동으로 저장한다.
  * 사용 예:
- *   const autoSave = useAutoSave(saveLine, String(projectVendorId))
+ *   const autoSave = useAutoSave(saveLine, String(projectVendorId), view.resetAt)
  *   autoSave.schedule('c:12', { score: 8.5 }, (patch) => api.saveScore(projectId, pvId, 12, patch), 600)
  *   const ok = await autoSave.flush() // 다음 화면으로 가기 전에 남은 저장을 끝낸다
  */
@@ -23,20 +23,20 @@ export interface AutoSave<T> extends AutoSaveState {
   flush: () => Promise<boolean>
 }
 
-export function useAutoSave<T>(line: SaveLine<T>, scope: string): AutoSave<T> {
+export function useAutoSave<T>(line: SaveLine<T>, scope: string, resetAt: string | null): AutoSave<T> {
   useSyncExternalStore(line.subscribe, line.version)
   useEffect(() => line.enter(scope), [line, scope])
 
   const actions = useMemo<Omit<AutoSave<T>, keyof AutoSaveState | 'hasFailed'>>(
     () => ({
       schedule: (key, patch, send, delayMs = 0) =>
-        line.schedule({ scope, key, patch: patch as SavePatch, send: send as unknown as (patch: SavePatch) => Promise<T> }, delayMs),
+        line.schedule({ scope, key, patch: patch as SavePatch, send: send as unknown as (patch: SavePatch) => Promise<T>, resetAt }, delayMs),
       cancel: (key, fields) => line.cancel(scope, key, fields),
       unsaved: (key) => line.unsaved(scope, key),
       sendWaiting: () => line.sendWaiting(scope),
       flush: () => line.flush(scope),
     }),
-    [line, scope],
+    [line, scope, resetAt],
   )
   return { ...line.stateOf(scope), hasFailed: line.hasFailed(scope), ...actions }
 }

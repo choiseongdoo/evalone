@@ -58,7 +58,8 @@ const DEPT_ADMIN = { loginId: 'dept3', name: '부서관리자3', newPassword: 'd
 const MOVED_EVALUATOR = { loginId: 'eval9', name: '평가위원9', from: DEPARTMENT, to: '총무처 구매팀', password: 'eval9-Known-Pass!' }
 
 const PROJECT = {
-  code: '2027-901',
+  /** 사업번호는 비워 두고 등록해 자동으로 매겨진 번호를 넣는다. */
+  code: '',
   name: '2027학년도 연구행정시스템 구축 사업(전체 흐름 점검용)',
   department: DEPARTMENT,
   description: '완료 기준 시나리오를 처음부터 확인하기 위한 가상의 사업입니다.',
@@ -615,8 +616,7 @@ async function createProject(page) {
   await page.waitForURL(/\/admin\/projects\/new$/)
   await page.getByRole('heading', { name: '새 사업 등록' }).waitFor()
 
-  await page.getByLabel('사업번호').fill(PROJECT.code)
-  // 발주부서는 자기 부서로 고정되어 있어 고르지 않는다.
+  // 사업번호는 비워 둔다. 발주부서는 자기 부서로 고정되어 있어 고르지 않는다.
   const department = page.getByLabel('발주부서')
   const departmentText = await department.evaluate((select) => select.options[select.selectedIndex].text)
   check((await department.isDisabled()) && departmentText === DEPARTMENT, '발주부서가 자기 부서로 고정되어 있음', departmentText)
@@ -629,6 +629,12 @@ async function createProject(page) {
   await page.getByRole('button', { name: '사업 등록', exact: true }).click()
   await toast(page, '사업을 등록했습니다.')
   await page.waitForURL(/\/admin\/projects\/\d+\/info$/)
+  // 주소가 바뀐 직후에는 등록 화면의 빈 칸이 아직 남아 있을 수 있다.
+  await page.locator('.app-project__header').getByRole('heading', { name: PROJECT.name, exact: true }).waitFor()
+  PROJECT.code = await page.getByLabel('사업번호').inputValue()
+  // 시연 자료에 20270001이 있어, 2027년에 돌리면 0002가 된다.
+  const year = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date())
+  check(PROJECT.code === (year === '2027' ? '20270002' : `${year}0001`), '비워 둔 사업번호가 올해의 다음 연번으로 매겨짐', PROJECT.code)
   return Number(/\/admin\/projects\/(\d+)\//.exec(page.url())[1])
 }
 
@@ -1693,7 +1699,7 @@ async function scenario(browser, baseUrl) {
   await goTab(page, '출력')
   await page.waitForURL(/\/reports$/)
   const tallyFile = await downloadExcel(page, '평가집계표', 'tally')
-  check(/^2027-901_평가집계표_\d{12}\.xlsx$/.test(tallyFile.suggested), `파일 이름: ${tallyFile.suggested}`)
+  check(new RegExp(`^${PROJECT.code}_평가집계표_\\d{12}\\.xlsx$`).test(tallyFile.suggested), `파일 이름: ${tallyFile.suggested}`)
   const tallySheetRows = readSheetTable(tallyFile.workbook.worksheets[0], ['업체', '정성', '정량', '기술', '가격', '종합', '순위'])
   if (tallySheetRows === null) throw new Error('확인 실패: 평가집계표 엑셀에서 집계표(업체, 정성, 정량, 기술, 가격, 종합, 순위)를 찾지 못했습니다.')
   same(
@@ -1723,7 +1729,7 @@ async function scenario(browser, baseUrl) {
 
   step('출력: 결과보고서 엑셀을 내려받아 파일 내용 확인')
   const reportFile = await downloadExcel(page, '결과보고서', 'result-report')
-  check(/^2027-901_결과보고서_\d{12}\.xlsx$/.test(reportFile.suggested), `파일 이름: ${reportFile.suggested}`)
+  check(new RegExp(`^${PROJECT.code}_결과보고서_\\d{12}\\.xlsx$`).test(reportFile.suggested), `파일 이름: ${reportFile.suggested}`)
   const reportSheet = reportFile.workbook.worksheets[0]
   const reportRanking = readSheetTable(reportSheet, ['순위', '업체', '기술', '가격', '종합', '협상적격', '협상순위'])
   if (reportRanking === null) throw new Error('확인 실패: 결과보고서 엑셀에서 순위표(순위, 업체, 기술, 가격, 종합, 협상적격, 협상순위)를 찾지 못했습니다.')

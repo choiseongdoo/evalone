@@ -413,7 +413,7 @@ export function evaluatorVendorName(db: Db, projectVendor: ProjectVendor): strin
  * 짝이 드러나고 복구한 업체의 확인이 빠지므로, 등록된 업체를 모두 넣는다.
  */
 function conflictVendorNames(db: Db, project: Project, projectEvaluator: ProjectEvaluator): string[] {
-  if (project.status !== 'OPEN' || projectEvaluator.status !== 'ACTIVE') return []
+  if (project.status !== 'OPEN' || !project.isPublished || projectEvaluator.status !== 'ACTIVE') return []
   const signed = new Set(validPledges(db, projectEvaluator.id).map((row) => row.pledgeType))
   if (!signed.has('SECURITY') || signed.has('CONFLICT')) return []
   return projectVendorsOf(db, project.id)
@@ -536,8 +536,17 @@ export function hasSubmittedAll(db: Db, projectEvaluator: ProjectEvaluator, vend
   )
 }
 
+/** 평가위원에게 게시를 중지했을 때의 안내 */
+export const SUSPENDED_MESSAGE = '담당자가 평가 게시를 중지했습니다. 다시 시작하면 이어서 할 수 있습니다. 입력해 둔 내용은 그대로 남아 있습니다.'
+
+/** 관리자가 초기화한 뒤 아직 아무것도 입력하지 않은 평가표인지. 화면에는 "미시작"과 똑같이 보인다. */
+export function isUntouched(evaluation: Evaluation): boolean {
+  return evaluation.status === 'DRAFT' && evaluation.savedAt === null
+}
+
 export function evaluatorStep(db: Db, project: Project, projectEvaluator: ProjectEvaluator): EvaluatorStep {
   if (projectEvaluator.status === 'EXCLUDED') return 'EXCLUDED'
+  if (!project.isPublished) return 'SUSPENDED'
   const pledgeState = pledgeStateOf(db, projectEvaluator.id)
   if (pledgeState === 'CONFLICT') return 'CONFLICT_HOLD'
   if (pledgeState !== 'DONE') return 'PLEDGE'
@@ -648,6 +657,7 @@ export function evaluationSheet(db: Db, project: Project, evaluation: Evaluation
     evaluatorAffiliation: evaluator?.affiliation ?? null,
     vendorName: vendor?.vendorName ?? '(알 수 없음)',
     criteria: clone(criteria),
+    quantCriteria: clone(projectCriteria(db, project.id).filter((row) => row.evalType === 'QUANT')),
     gradeLevels: clone(projectGradeLevels(db, project.id)),
     scores: clone(scores),
     total: sumScores(scores.map((row) => row.score)),
@@ -1100,29 +1110,38 @@ export function myAssignment(db: Db, user: UserRow, projectId: Id): { project: P
 
 /**
  * 배정 행들의 평가에 대한 변경 요청. 평가위원에게 내려보낼 때 쓴다.
- * 요청에는 업체명과 평가항목명이 들어 있으므로 제외된 배정의 것은 뺀다.
+ * 요청에는 업체명과 평가항목명이 들어 있으므로 제외된 배정과 게시를 중지한 사업의 것은 뺀다.
  */
 export function changeRequestsOf(db: Db, assignments: ProjectEvaluator[]): ChangeRequest[] {
-  const active = new Set(assignments.filter((row) => row.status === 'ACTIVE').map((row) => row.id))
+  const published = new Set(db.projects.filter((row) => row.isPublished).map((row) => row.id))
+  const active = new Set(assignments.filter((row) => row.status === 'ACTIVE' && published.has(row.projectId)).map((row) => row.id))
   const evaluationIds = new Set(db.evaluations.filter((row) => active.has(row.projectEvaluatorId)).map((row) => row.id))
   return db.changeRequests.filter((row) => evaluationIds.has(row.evaluationId))
 }
 
+/** 위원의 평가를 마지막으로 초기화한 시각. 초기화한 적이 없거나 그 뒤에 다시 최종제출했으면 null이다. */
+export function pendingResetAt(db: Db, projectEvaluator: ProjectEvaluator): string | null {
+  if (projectEvaluator.submittedAt !== null) return null
+  return db.evaluationResets.filter((row) => row.projectEvaluatorId === projectEvaluator.id).at(-1)?.resetAt ?? null
+}
+
 /**
  * 평가위원이 한 사업에서 보는 전부. 본인의 평가만 담는다.
- * 입찰가격, 정량·가격 항목, 가격 산식, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
+ * 입찰가격, 가격 항목, 가격 산식, 정량점수, 다른 위원의 정보, 비공개 제안서는 넣지 않는다.
  * 참가업체가 2곳 이상이면 업체명과 제안서의 원래 파일 이름도 넣지 않는다(이해충돌 확인서의 업체 목록만 예외).
  */
 export function myProjectView(db: Db, project: Project, projectEvaluator: ProjectEvaluator): MyProjectView {
   const step = evaluatorStep(db, project, projectEvaluator)
-  const excluded = projectEvaluator.status === 'EXCLUDED'
+  // 제외되었거나 게시가 중지되었으면 사업의 이름과 일정만 준다.
+  const hidden = step === 'EXCLUDED' || step === 'SUSPENDED'
   const pledged = pledgeStateOf(db, projectEvaluator.id) === 'DONE'
-  const vendors = excluded ? [] : activeVendors(db, project.id)
+  const vendors = hidden ? [] : activeVendors(db, project.id)
   const vendorIds = new Set(vendors.map((row) => row.id))
-  const criteria = excluded ? [] : projectCriteria(db, project.id).filter((row) => row.evalType === 'QUAL')
+  const allCriteria = hidden ? [] : projectCriteria(db, project.id)
+  const criteria = allCriteria.filter((row) => row.evalType === 'QUAL')
   const leafIds = new Set(leafCriteria(criteria).map((row) => row.id))
   const evaluations = db.evaluations
-    .filter((row) => row.projectEvaluatorId === projectEvaluator.id && vendorIds.has(row.projectVendorId))
+    .filter((row) => row.projectEvaluatorId === projectEvaluator.id && vendorIds.has(row.projectVendorId) && !isUntouched(row))
     .sort((a, b) => a.projectVendorId - b.projectVendorId)
   return {
     project: {
@@ -1160,7 +1179,9 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
         : [],
     })),
     criteria: clone(criteria),
-    gradeLevels: excluded ? [] : clone(projectGradeLevels(db, project.id)),
+    // 가격 항목은 있다는 사실도 내려보내지 않는다.
+    quantCriteria: clone(allCriteria.filter((row) => row.evalType === 'QUANT')),
+    gradeLevels: hidden ? [] : clone(projectGradeLevels(db, project.id)),
     qualMax: criteriaTotals(criteria).qual,
     evaluations: evaluations.map((row) => ({
       ...clone(row),
@@ -1169,5 +1190,6 @@ export function myProjectView(db: Db, project: Project, projectEvaluator: Projec
     changeRequests: changeRequestsOf(db, [projectEvaluator])
       .sort((a, b) => b.id - a.id)
       .map((row) => changeRequestView(db, row, 'EVALUATOR')),
+    resetAt: hidden ? null : pendingResetAt(db, projectEvaluator),
   }
 }

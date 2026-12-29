@@ -197,6 +197,7 @@ const ALLOWED: Record<EvaluatorStep, EvalRoute[]> = {
   REVIEW: ['guide', 'vendor', 'review'],
   DONE: ['done', 'change-request'],
   REEVALUATE: ['guide', 'vendor', 'review', 'change-request'],
+  SUSPENDED: [],
   EXCLUDED: [],
 }
 
@@ -221,7 +222,7 @@ export function nextVendorToEvaluate(view: MyProjectView): Id | null {
   return (incomplete ?? list[0]).projectVendorId
 }
 
-/** 지금 이어서 해야 할 화면의 주소. 제외된 위원은 갈 곳이 없어 null */
+/** 지금 이어서 해야 할 화면의 주소. 제외되었거나 게시가 중지되었으면 갈 곳이 없어 null */
 export function resumePath(view: MyProjectView): string | null {
   const projectId = view.project.id
   const vendorPath = (): string => {
@@ -229,6 +230,7 @@ export function resumePath(view: MyProjectView): string | null {
     return target === null ? paths.eval.project(projectId, 'guide') : paths.eval.vendor(projectId, target)
   }
   switch (view.step) {
+    case 'SUSPENDED':
     case 'EXCLUDED':
       return null
     case 'PLEDGE':
@@ -260,6 +262,7 @@ export function finishedSteps(view: MyProjectView): Set<StepperKey> {
   switch (view.step) {
     case 'PLEDGE':
     case 'CONFLICT_HOLD':
+    case 'SUSPENDED':
     case 'EXCLUDED':
       return new Set()
     case 'EVALUATE':

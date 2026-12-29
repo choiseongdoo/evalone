@@ -10,6 +10,7 @@ import { LABELS } from '../../../domain/types'
 import { unsubmittedMailPath } from '../../../features/mail/mailModel'
 import '../../../features/results/results.css'
 import { SubmitBar } from '../../../features/results/SubmitBar'
+import { PublishCard } from '../../../features/setup/PublishCard'
 import { useApiQuery, useRunAction } from '../../../hooks'
 import {
   Badge,
@@ -93,6 +94,21 @@ function ProgressBody({ view, refreshedAt, stale }: { view: ProgressView; refres
     })
   }
 
+  async function resetEvaluations(row: ProgressRow) {
+    const { confirmed, reason } = await confirm({
+      title: '평가 초기화',
+      message: `${row.userName} 위원이 이 사업에서 입력한 모든 업체의 점수, 의견, 최종제출을 지우고 처음부터 다시 평가하게 합니다. 되돌릴 수 없습니다.\n진행 중인 변경 요청은 끝나고, 서약서는 그대로 유효합니다.\n제출되어 있던 점수와 사유는 변경요청·이력에 기록으로 남습니다.`,
+      tone: 'danger',
+      confirmLabel: '평가 초기화',
+      cancelLabel: '닫기',
+      reason: { label: '초기화 사유', placeholder: '예: 다른 업체의 제안서를 보고 평가함' },
+    })
+    if (!confirmed) return
+    await run(() => api.resetEvaluations(row.projectEvaluator.id, reason), {
+      successMessage: `${row.userName} 위원의 평가를 초기화했습니다. 위원이 처음부터 다시 평가해야 합니다.`,
+    })
+  }
+
   const lockedReason = '결과가 확정된 사업입니다. 먼저 확정을 취소해야 합니다.'
 
   return (
@@ -118,6 +134,8 @@ function ProgressBody({ view, refreshedAt, stale }: { view: ProgressView; refres
           </div>
         </div>
       </Card>
+
+      <PublishCard project={project} />
 
       {stale && (
         <Notice tone="warning" title="최신 상태를 불러오지 못했습니다.">
@@ -253,6 +271,16 @@ function ProgressBody({ view, refreshedAt, stale }: { view: ProgressView; refres
                         </div>
                         {locked && <span className="results-cell-sub">{lockedReason}</span>}
                       </div>
+                    ) : row.hasInput ? (
+                      <Button
+                        size="sm"
+                        disabled={locked || pending}
+                        title={locked ? lockedReason : undefined}
+                        aria-label={`${row.userName} 위원의 평가 초기화`}
+                        onClick={() => void resetEvaluations(row)}
+                      >
+                        평가 초기화
+                      </Button>
                     ) : (
                       <span className="text-muted">-</span>
                     )}

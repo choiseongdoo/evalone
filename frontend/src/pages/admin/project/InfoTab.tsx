@@ -8,6 +8,7 @@ import { DraftConflictNotice } from '../../../features/criteria/DraftConflictNot
 import { useDraft } from '../../../features/criteria/useDraft'
 import { OpenControlCard } from '../../../features/setup/OpenControlCard'
 import { ProjectBasicFields } from '../../../features/setup/ProjectBasicFields'
+import { PublishCard } from '../../../features/setup/PublishCard'
 import {
   formFromProject,
   formToInput,
@@ -147,6 +148,7 @@ function InfoForm({ project, departments }: { project: Project; departments: Dep
           />
         </Card>
       </form>
+      <PublishCard project={project} />
       <OpenControlCard project={project} unsaved={dirty} onGoInfo={goToForm} />
     </div>
   )

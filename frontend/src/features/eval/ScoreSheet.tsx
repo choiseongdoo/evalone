@@ -21,6 +21,7 @@ export function ScoreSheet({ view, projectVendorId, evaluatorName, pageBreak = f
   const evaluation = view.evaluations.find((row) => row.projectVendorId === projectVendorId)
   if (!vendor) return null
   const sections = buildSections(view.criteria)
+  const quantSections = buildSections(view.quantCriteria)
   // 등급을 고른 문항이 하나라도 있으면 등급 열을 둔다. 점수를 직접 적은 문항은 "-"로 둔다.
   const byGrade = leavesOf(sections).some(isGradeItem)
   const columns = byGrade ? 5 : 4
@@ -96,9 +97,29 @@ export function ScoreSheet({ view, projectVendorId, evaluatorName, pageBreak = f
                 })}
               </tbody>
             ))}
+            {quantSections.map((section) => (
+              <tbody key={section.key}>
+                {section.title !== null && (
+                  <tr className="eval-sheet__section">
+                    <th scope="rowgroup" colSpan={columns}>
+                      {section.title}
+                    </th>
+                  </tr>
+                )}
+                {section.leaves.map((leaf) => (
+                  <tr key={leaf.id}>
+                    <th scope="row">{leaf.name}</th>
+                    <td className="is-right">{formatNumber(leaf.maxScore ?? 0)}</td>
+                    {byGrade && <td className="is-center">-</td>}
+                    <td className="is-right">-</td>
+                    <td className="eval-sheet__comment">정량평가(담당 부서 평가)</td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
             <tfoot>
               <tr>
-                <th scope="row">합계</th>
+                <th scope="row">{quantSections.length > 0 ? '정성 합계' : '합계'}</th>
                 <td className="is-right">{formatNumber(view.qualMax)}</td>
                 {byGrade && <td />}
                 <td className="is-right">{formatNumber(total)}</td>

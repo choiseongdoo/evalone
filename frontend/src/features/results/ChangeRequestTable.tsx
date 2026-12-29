@@ -122,7 +122,7 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
                 </td>
                 <td>
                   {request.reviewedBy === null ? (
-                    <span className="text-muted">-</span>
+                    request.status !== 'CANCELLED' && <span className="text-muted">-</span>
                   ) : (
                     <>
                       <span className="nowrap">
@@ -135,6 +135,9 @@ export function ChangeRequestTable({ items, showProject = false, empty = '변경
                         <span className="results-cell-sub">다시 제출 {formatDateTime(request.completedAt)}</span>
                       )}
                     </>
+                  )}
+                  {request.status === 'CANCELLED' && (
+                    <span className="results-cell-sub">평가 초기화로 종료 {formatDateTime(request.completedAt)}</span>
                   )}
                 </td>
                 <td>

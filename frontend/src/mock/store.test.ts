@@ -411,7 +411,7 @@ describe('자료 변경 알림과 샘플 자료', () => {
     expect(await api.me()).toBeNull()
     const db = loadDb(storage)
     expect(db.projects).toHaveLength(1)
-    expect(db.projects[0]).toMatchObject({ code: '2027-001', name: '2027학년도 학사정보시스템 고도화 사업', status: 'OPEN', estimatedPrice: 500_000_000, budgetAmount: 550_000_000 })
+    expect(db.projects[0]).toMatchObject({ code: '20270001', name: '2027학년도 학사정보시스템 고도화 사업', status: 'OPEN', estimatedPrice: 500_000_000, budgetAmount: 550_000_000 })
     expect(db.evaluations.filter((row) => row.status === 'SUBMITTED')).toHaveLength(15)
 
     // 부서관리자 두 명 중 한 명(dept1)만 샘플 사업의 부서에 속한다. 평가위원7만 이메일이 없다.

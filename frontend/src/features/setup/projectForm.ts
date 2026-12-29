@@ -65,10 +65,13 @@ export function formToInput(form: ProjectFormValue): ProjectBasicInput {
   }
 }
 
-/** 저장 전에 화면에서 먼저 보는 검사. 같은 규칙을 API가 다시 검사한다. */
-export function validateProjectForm(form: ProjectFormValue): ProjectFormErrors {
+/**
+ * 저장 전에 화면에서 먼저 보는 검사. 같은 규칙을 API가 다시 검사한다.
+ * 새 사업(isNew)은 사업번호를 비워 둘 수 있다. 비워 두면 API가 연번을 매긴다.
+ */
+export function validateProjectForm(form: ProjectFormValue, { isNew = false }: { isNew?: boolean } = {}): ProjectFormErrors {
   const errors: ProjectFormErrors = {}
-  if (form.code.trim() === '') errors.code = '사업번호를 입력해 주세요.'
+  if (!isNew && form.code.trim() === '') errors.code = '사업번호를 입력해 주세요.'
   if (form.name.trim() === '') errors.name = '사업명을 입력해 주세요.'
   if (form.departmentId === null) errors.departmentId = '발주부서를 선택해 주세요.'
   if (form.budgetAmount !== null && form.budgetAmount < 1) {
@@ -138,8 +141,8 @@ export function departmentOptions(departments: Department[], currentId: Id | nul
  * 입력을 고칠 때 쓴다. 이미 표시된 오류 중에서 아직 남아 있는 것만 남긴다
  * (입력 도중에 새 오류를 띄우지는 않는다. 새 오류는 저장을 누를 때 검사한다).
  */
-export function remainingErrors(form: ProjectFormValue, shown: ProjectFormErrors): ProjectFormErrors {
-  const current = validateProjectForm(form)
+export function remainingErrors(form: ProjectFormValue, shown: ProjectFormErrors, options: { isNew?: boolean } = {}): ProjectFormErrors {
+  const current = validateProjectForm(form, options)
   const next: ProjectFormErrors = {}
   for (const key of Object.keys(shown) as ProjectFormField[]) {
     if (current[key] !== undefined) next[key] = current[key]

@@ -3,6 +3,7 @@
  * 아래 고정 막대의 [평가 시작하기]로 평가 화면에 들어간다.
  */
 import { paths } from '../../app'
+import { sumScores } from '../../domain/scoring'
 import { useEvalProject } from '../../features/eval/evalContext'
 import '../../features/eval/eval.css'
 import { buildSections, isGradeItem, leavesOf, nextVendorToEvaluate } from '../../features/eval/model'
@@ -12,6 +13,7 @@ import { BottomBar, ButtonLink, Card, Notice, formatNumber } from '../../ui'
 export default function GuidePage() {
   const { view, projectId } = useEvalProject()
   const leaves = leavesOf(buildSections(view.criteria))
+  const quantLeaves = leavesOf(buildSections(view.quantCriteria))
   const gradeCount = leaves.filter(isGradeItem).length
   const directCount = leaves.length - gradeCount
   const mixed = gradeCount > 0 && directCount > 0
@@ -34,6 +36,12 @@ export default function GuidePage() {
               {formatNumber(view.qualMax)}점)으로 평가합니다. 업체는 오가며 평가할 수 있습니다.
               {view.vendorsBlinded && ' 공정한 평가를 위해 업체명은 A업체, B업체처럼 가려서 보여드립니다.'}
             </li>
+            {quantLeaves.length > 0 && (
+              <li>
+                정량평가 {quantLeaves.length}개 항목({formatNumber(sumScores(quantLeaves.map((leaf) => leaf.maxScore ?? 0)))}점)은 담당 부서가
+                평가합니다. 평가표에 항목과 배점만 보이며, 입력하지 않으셔도 됩니다.
+              </li>
+            )}
             <li>
               {mixed && <>항목에 따라 등급을 고르거나 점수를 직접 적습니다. 어느 쪽인지는 평가 화면의 항목마다 나와 있습니다. </>}
               {gradeCount > 0 && (

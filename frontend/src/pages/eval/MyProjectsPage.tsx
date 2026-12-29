@@ -62,6 +62,14 @@ function guideFor(card: MyProjectCard): CardGuide {
         action: '다시 평가하기',
         primary: true,
       }
+    case 'SUSPENDED':
+      return {
+        status: '게시 중지',
+        tone: 'warning',
+        detail: '담당자가 평가를 잠시 멈췄습니다. 다시 시작하면 멈춘 곳부터 이어서 할 수 있습니다.',
+        action: null,
+        primary: false,
+      }
     case 'EXCLUDED':
       return { status: '제외됨', tone: 'neutral', detail: '이 사업의 평가에서 제외되었습니다. 궁금한 점은 구매 담당자에게 문의해 주세요.', action: null, primary: false }
   }
@@ -116,7 +124,7 @@ export default function MyProjectsPage() {
       </div>
       <QueryView query={query}>
         {(cards) => {
-          if (cards.length === 1 && !showList && cards[0].step !== 'EXCLUDED') {
+          if (cards.length === 1 && !showList && cards[0].step !== 'EXCLUDED' && cards[0].step !== 'SUSPENDED') {
             return <Navigate to={paths.eval.project(cards[0].projectId)} replace />
           }
           if (cards.length === 0) {

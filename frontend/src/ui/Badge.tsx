@@ -48,6 +48,7 @@ const STATUS_META = {
     APPROVED: { label: LABELS.changeRequestStatus.APPROVED, tone: 'info' },
     REJECTED: { label: LABELS.changeRequestStatus.REJECTED, tone: 'danger' },
     COMPLETED: { label: LABELS.changeRequestStatus.COMPLETED, tone: 'success' },
+    CANCELLED: { label: LABELS.changeRequestStatus.CANCELLED, tone: 'neutral' },
   } satisfies Record<ChangeRequestStatus, StatusMeta>,
   participationStatus: {
     ACTIVE: { label: LABELS.participationStatus.ACTIVE, tone: 'success' },

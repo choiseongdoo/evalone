@@ -73,6 +73,15 @@ export function nextActionFor(summary: ProjectSummary): NextAction {
     }
   }
   if (project.status === 'OPEN') {
+    // 멈춰 둔 채 잊으면 위원이 평가를 마칠 수 없으므로 가장 먼저 알린다. 모두 제출했으면 게시와 관계없이 확정할 수 있다.
+    if (!project.isPublished && (evaluatorCount === 0 || submittedCount < evaluatorCount)) {
+      return {
+        text: '게시를 중지한 상태여서 평가위원이 평가할 수 없습니다. 준비되면 게시를 시작하세요.',
+        tab: 'progress',
+        linkLabel: '게시 시작하러 가기',
+        tone: 'warning',
+      }
+    }
     if (pendingRequestCount > 0) {
       return {
         text: `승인을 기다리는 변경 요청이 ${pendingRequestCount}건 있습니다.`,

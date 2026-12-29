@@ -17,7 +17,7 @@ import type { ProjectFormField } from './projectForm'
 
 const project: Project = {
   id: 1,
-  code: '2027-001',
+  code: '20270001',
   name: '학사정보시스템 고도화',
   departmentId: 2,
   description: null,
@@ -27,6 +27,7 @@ const project: Project = {
   evalAt: '2027-03-15T05:00:00.000Z',
   evalPlace: '본관 회의실',
   status: 'DRAFT',
+  isPublished: true,
   openedAt: null,
   createdBy: 1,
   createdAt: '2027-03-01T00:00:00.000Z',
@@ -48,7 +49,7 @@ describe('formFromProject / formToInput', () => {
     expect(form.departmentId).toBe(2)
     expect(form.evalAtInput).toBe('2027-03-15T14:00')
     expect(formToInput(form)).toEqual({
-      code: '2027-001',
+      code: '20270001',
       name: '학사정보시스템 고도화',
       departmentId: 2,
       description: null,
@@ -60,8 +61,8 @@ describe('formFromProject / formToInput', () => {
   })
 
   it('앞뒤 공백을 떼고, 빈 글은 null로 보낸다', () => {
-    const input = formToInput({ ...EMPTY_PROJECT_FORM, code: ' 2027-002 ', name: ' 새 사업 ', departmentId: 1, evalPlace: '   ' })
-    expect(input.code).toBe('2027-002')
+    const input = formToInput({ ...EMPTY_PROJECT_FORM, code: ' 20270002 ', name: ' 새 사업 ', departmentId: 1, evalPlace: '   ' })
+    expect(input.code).toBe('20270002')
     expect(input.name).toBe('새 사업')
     expect(input.departmentId).toBe(1)
     expect(input.evalPlace).toBeNull()
@@ -73,6 +74,12 @@ describe('validateProjectForm', () => {
   it('사업번호, 사업명, 발주부서가 비어 있으면 오류다', () => {
     const errors = validateProjectForm({ ...EMPTY_PROJECT_FORM, code: '  ' })
     expect(Object.keys(errors).sort()).toEqual(['code', 'departmentId', 'name'])
+  })
+
+  it('새 사업은 사업번호를 비워 둘 수 있다(자동으로 매긴다)', () => {
+    const form = { ...EMPTY_PROJECT_FORM, name: 'B', departmentId: 1 }
+    expect(validateProjectForm(form, { isNew: true })).toEqual({})
+    expect(Object.keys(validateProjectForm(form))).toEqual(['code'])
   })
 
   it('금액은 비워 두거나 1원 이상이어야 한다', () => {

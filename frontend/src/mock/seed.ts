@@ -426,7 +426,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
   const projectId = 1
   db.projects.push({
     id: projectId,
-    code: '2027-001',
+    code: '20270001',
     name: PROJECT_NAME,
     departmentId: departmentIdOf(PROJECT_DEPARTMENT),
     description: '노후한 학사정보시스템의 수강신청, 성적, 학적 관리 기능을 개선하고 모바일 환경을 지원한다.',
@@ -435,6 +435,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
     evalAt: '2027-01-12T05:00:00.000Z',
     evalPlace: '본관 3층 회의실',
     status: isOpen ? 'OPEN' : 'DRAFT',
+    isPublished: true,
     openedAt: isOpen ? openedAt : null,
     createdBy: adminId,
     createdAt,
@@ -575,7 +576,7 @@ export async function buildSeed(scenario: DemoScenarioKey, now: Date): Promise<S
       createdAt: at(minutesAgo),
     })
   }
-  log(10 * DAY, adminId, 'PROJECT_CREATE', 'projects', projectId, { code: '2027-001', name: PROJECT_NAME })
+  log(10 * DAY, adminId, 'PROJECT_CREATE', 'projects', projectId, { code: '20270001', name: PROJECT_NAME })
   log(9 * DAY, adminId, 'CRITERIA_UPDATE', 'projects', projectId)
 
   if (isOpen) {

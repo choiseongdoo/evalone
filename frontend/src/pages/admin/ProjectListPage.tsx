@@ -124,7 +124,17 @@ function ProjectList({ projects, showDepartmentFilter }: { projects: ProjectSumm
       key: 'status',
       header: '상태',
       nowrap: true,
-      render: (row) => <StatusBadge kind="projectStatus" value={row.project.status} />,
+      render: (row) => (
+        <>
+          <StatusBadge kind="projectStatus" value={row.project.status} />
+          {!row.project.isPublished && (
+            <>
+              {' '}
+              <Badge tone="warning">게시 중지</Badge>
+            </>
+          )}
+        </>
+      ),
     },
     { key: 'department', header: '발주부서', render: (row) => row.departmentName },
     { key: 'evalAt', header: '평가 일시', nowrap: true, render: (row) => formatDateTime(row.project.evalAt, '미정') },

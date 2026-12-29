@@ -10,6 +10,7 @@ import { EvalLayout } from '../../app/EvalLayout'
 import { RequireRole } from '../../app/guards'
 import { UnsavedChangesGuard } from '../../app/UnsavedChangesGuard'
 import type { Criterion, EvaluationStatus, Id, PledgeTemplate, PledgeType } from '../../domain/types'
+import { createSaveLine } from '../../features/eval/saveLine'
 import { notifyUnauthenticated } from '../../hooks/events'
 import { UiProviders } from '../../ui'
 import DonePage from './DonePage'
@@ -62,7 +63,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[] = []): MyProjectV
   return {
     project: {
       id: 7,
-      code: '2027-001',
+      code: '20270001',
       name: '시험 사업',
       departmentName: '정보전산원',
       description: null,
@@ -84,6 +85,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[] = []): MyProjectV
       { projectVendorId: 12, vendorName: '나 업체', orderNo: 2, proposals: [] },
     ],
     criteria: [criterion(1, null, '1. 이해', null, 1), criterion(2, 1, '이해도', 10, 1), criterion(3, 1, '전략', 5, 2)],
+    quantCriteria: [],
     gradeLevels: [],
     qualMax: 15,
     evaluations: evaluations.map((spec, index) => ({
@@ -106,6 +108,7 @@ function makeView(step: EvaluatorStep, evaluations: EvalSpec[] = []): MyProjectV
       })),
     })),
     changeRequests: [],
+    resetAt: null,
   }
 }
 
@@ -198,6 +201,29 @@ describe('사업 틀: 단계에 맞지 않는 주소', () => {
     expect(screen.queryByRole('heading', { name: '평가 방법 안내' })).not.toBeInTheDocument()
   })
 
+  it('게시를 중지하면 단계와 평가표 대신 안내만 보여준다', async () => {
+    mockApi.getMyProject.mockResolvedValue(makeView('SUSPENDED'))
+    renderAt('/eval/projects/7/vendors/11')
+    expect(await screen.findByText('담당자가 평가를 잠시 멈췄습니다.')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '평가 단계' })).not.toBeInTheDocument()
+    expect(document.querySelector('.eval-item')).toBeNull()
+  })
+
+  it('평가를 초기화하면 다시 평가하라고 알린다', async () => {
+    mockApi.getMyProject.mockResolvedValue({ ...makeView('EVALUATE'), resetAt: '2027-01-12T05:00:00.000Z' })
+    renderAt('/eval/projects/7/vendors/11')
+    expect(await screen.findByText('담당자가 평가를 초기화했습니다.')).toBeInTheDocument()
+  })
+
+  it('정량평가 항목은 이름과 배점만 보여주고 입력란을 두지 않는다', async () => {
+    const quant: Criterion = { ...criterion(9, null, '유사 실적', 20, 3), evalType: 'QUANT', scoringMethod: null }
+    mockApi.getMyProject.mockResolvedValue({ ...makeView('EVALUATE'), quantCriteria: [quant] })
+    renderAt('/eval/projects/7/vendors/11')
+    const table = await screen.findByRole('table', { name: '정량평가 항목과 배점' })
+    expect(within(table).getByRole('row', { name: /유사 실적/ })).toHaveTextContent('20')
+    expect(table.querySelector('input, textarea')).toBeNull()
+  })
+
   it('사업을 열 수 없으면 API의 문장을 그대로 보여준다', async () => {
     const { ApiError } = await import('../../api/contract')
     mockApi.getMyProject.mockRejectedValue(new ApiError('NOT_FOUND', '배정된 평가사업을 찾을 수 없습니다.'))
@@ -222,7 +248,7 @@ describe('E-04 평가: 점수 직접 입력 방식', () => {
 
     await user.type(inputs[0], '8.5')
     await user.tab()
-    await waitFor(() => expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { score: 8.5, comment: '' }))
+    await waitFor(() => expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { score: 8.5, comment: '' }, null))
     expect(await screen.findByText(/자동 저장됨/)).toBeInTheDocument()
     expect(screen.getByText('입력 1 / 2 항목 · 합계 8.5 / 15점')).toBeInTheDocument()
     expect(screen.getAllByLabelText('의견(선택)')[0]).toBeEnabled()
@@ -433,7 +459,7 @@ describe('E-04 자동 저장이 입력을 잃지 않는다', () => {
     fireEvent.change(await screen.findByLabelText(/종합의견/), { target: { value: '적던 글' } })
     expect(mockApi.saveOverallComment).not.toHaveBeenCalled()
     await act(async () => leave())
-    expect(mockApi.saveOverallComment).toHaveBeenCalledWith(7, 11, '적던 글')
+    expect(mockApi.saveOverallComment).toHaveBeenCalledWith(7, 11, '적던 글', null)
   })
 
   it('끝나지 않은 저장이 있을 때만 떠나기 전에 묻는다', async () => {
@@ -448,6 +474,61 @@ describe('E-04 자동 저장이 입력을 잃지 않는다', () => {
   })
 })
 
+describe('E-04 담당자가 평가를 초기화했을 때', () => {
+  const reset = (view: MyProjectView): MyProjectView => ({ ...view, step: 'EVALUATE', evaluations: [], resetAt: '2027-01-12T06:00:00.000Z' })
+
+  async function hideTab() {
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+    hidden.mockRestore()
+  }
+
+  it('적던 값을 화면에서 지우고, 기다리던 저장도 보내지 않는다', async () => {
+    const server = fakeServer(makeView('EVALUATE', [{ pv: 11, status: 'DRAFT', scores: { 2: 9 } }]))
+    renderAt('/eval/projects/7/vendors/11')
+    fireEvent.change(await screen.findByLabelText(/종합의견/), { target: { value: '옛 의견' } })
+    await server.replace(reset)
+    expect(await screen.findByText('담당자가 평가를 초기화했습니다.')).toBeInTheDocument()
+    expect(screen.getByLabelText(/종합의견/)).toHaveValue('')
+    expect(scoreOf(2)).toHaveValue('')
+    await hideTab()
+    expect(mockApi.saveOverallComment).not.toHaveBeenCalled()
+  })
+
+  it('초기화를 안 뒤에도 옛 화면에서 온 값은 버리고, 새 화면에서 적은 값은 남긴다', () => {
+    const line = createSaveLine<void>({ isOwner: async () => true })
+    const job = (key: string, resetAt: string | null) => ({ scope: '11', key, patch: { comment: key }, send: async () => {}, resetAt })
+    line.noteReset('2027-01-12T06:00:00.000Z')
+    line.schedule(job('옛 값', null), 10_000)
+    line.schedule(job('새 값', '2027-01-12T06:00:00.000Z'), 10_000)
+    line.noteReset('2027-01-12T06:00:00.000Z')
+    expect(line.unsaved('11', '옛 값')).toBeNull()
+    expect(line.unsaved('11', '새 값')).toEqual({ comment: '새 값' })
+    line.cancel('11', '새 값')
+  })
+
+  it('게시를 중지할 때 저장하지 못한 값이 초기화한 뒤에 다시 저장되지 않는다', async () => {
+    const server = fakeServer(makeView('EVALUATE'))
+    renderAt('/eval/projects/7/vendors/11')
+    const box = await screen.findByLabelText(/종합의견/)
+    const save = mockApi.saveOverallComment.getMockImplementation()!
+    mockApi.saveOverallComment.mockRejectedValue(new Error('중지됨'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fireEvent.change(box, { target: { value: '옛 의견' } })
+    await server.replace((view) => ({ ...view, step: 'SUSPENDED' }))
+    await waitFor(() => expect(mockApi.saveOverallComment).toHaveBeenCalledTimes(1))
+    mockApi.saveOverallComment.mockImplementation(save)
+    await server.replace(reset)
+    expect(await screen.findByLabelText(/종합의견/)).toHaveValue('')
+    await hideTab()
+    expect(mockApi.saveOverallComment).toHaveBeenCalledTimes(1)
+    expect(server.savedOverall(11)).toBeNull()
+  })
+})
+
 describe('E-04 같은 계정으로 탭을 두 개 열었을 때', () => {
   const start = () => makeView('EVALUATE', [{ pv: 11, status: 'DRAFT', scores: { 2: 8.5 } }])
 
@@ -459,7 +540,7 @@ describe('E-04 같은 계정으로 탭을 두 개 열었을 때', () => {
     fireEvent.change(commentOf(2), { target: { value: '탭1 의견' } })
     await server.changeElsewhere(11, 2, { score: 3 })
     await waitFor(() => expect(server.saved(11, 2)).toEqual({ score: 3, comment: '탭1 의견' }), { timeout: 2000 })
-    expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { comment: '탭1 의견' })
+    expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { comment: '탭1 의견' }, null)
     await waitFor(() => expect(scoreOf(2)).toHaveValue('3'))
   })
 
@@ -596,7 +677,7 @@ describe('E-04 점수를 잘못 치거나 지웠을 때 의견이 말없이 사�
     await screen.findAllByLabelText(/^점수/)
     await user.clear(scoreOf(2))
     await waitFor(() => expect(server.saved(11, 2)).toBeNull(), { timeout: 2000 })
-    expect(mockApi.saveScore).toHaveBeenLastCalledWith(7, 11, 2, { gradeLevelId: null, score: null })
+    expect(mockApi.saveScore).toHaveBeenLastCalledWith(7, 11, 2, { gradeLevelId: null, score: null }, null)
   })
 
   it.each([
@@ -1020,13 +1101,13 @@ describe('문항마다 입력 방식이 다른 사업', () => {
     // 비율(90% = 9점)이 아니라 문항에 적어 둔 8.5점이다.
     await user.click(await screen.findByRole('radio', { name: /^우\s*8.5점/ }))
     expect(screen.getByText('선택: 우 → 8.5점')).toBeInTheDocument()
-    await waitFor(() => expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { gradeLevelId: 2, comment: '' }))
+    await waitFor(() => expect(mockApi.saveScore).toHaveBeenCalledWith(7, 11, 2, { gradeLevelId: 2, comment: '' }, null))
 
     const inputs = screen.getAllByLabelText(/^점수/)
     expect(inputs).toHaveLength(1)
     await user.type(inputs[0], '4.5')
     await user.tab()
-    await waitFor(() => expect(mockApi.saveScore).toHaveBeenLastCalledWith(7, 11, 3, { score: 4.5, comment: '' }))
+    await waitFor(() => expect(mockApi.saveScore).toHaveBeenLastCalledWith(7, 11, 3, { score: 4.5, comment: '' }, null))
     expect(screen.getByText('입력 2 / 2 항목 · 합계 13 / 15점')).toBeInTheDocument()
   })
 

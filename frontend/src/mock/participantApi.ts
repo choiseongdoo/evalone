@@ -26,6 +26,7 @@ import {
   projectVendorsOf,
   requireAdmin,
   requireUser,
+  SUSPENDED_MESSAGE,
   userName,
   validPledges,
   vendorNameOf,
@@ -304,6 +305,7 @@ export function createParticipantApi(ctx: Ctx): AdminParticipantApi {
         }
         const byAdmin = isAdminRole(me.role)
         const { proposal: row, projectVendor, project } = byAdmin ? requireAdmin(ctx, db).proposal(proposalId) : findMine()
+        if (!byAdmin && !project.isPublished) fail('CONFLICT', SUSPENDED_MESSAGE)
         // 열람할 때마다 기록한다.
         audit(ctx, db, me, 'PROPOSAL_DOWNLOAD', {
           projectId: project.id,
@@ -452,6 +454,7 @@ export function createParticipantApi(ctx: Ctx): AdminParticipantApi {
         const { me, project: projectOf } = requireAdmin(ctx, db)
         const project = projectOf(projectId)
         if (project.status !== 'OPEN') fail('CONFLICT', '평가중인 사업에서만 안내 메일을 보낼 수 있습니다.')
+        if (!project.isPublished) fail('CONFLICT', '게시를 중지한 동안에는 안내 메일을 보낼 수 없습니다. 게시를 시작한 뒤에 보내세요.')
         const template = { subject: String(input?.subject ?? ''), body: String(input?.body ?? '') }
         const problems = mailTemplateProblems(template)
         if (problems.length > 0) fail('VALIDATION', problems[0])

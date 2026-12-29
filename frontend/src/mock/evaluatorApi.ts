@@ -16,12 +16,14 @@ import {
   isFilledIn,
   myAssignment,
   myProjectView,
+  pendingResetAt,
   pledgeStateOf,
   projectGradeLevels,
   qualLeavesOf,
   requireEvaluator,
   scoresOf,
   submitChecks,
+  SUSPENDED_MESSAGE,
   validPledges,
   vendorNameOf,
 } from './core'
@@ -36,17 +38,18 @@ function touch(ctx: Ctx, db: Db, projectEvaluatorId: Id): void {
   db.lastSeen[String(projectEvaluatorId)] = ctx.iso()
 }
 
-/** 제외된 위원은 서약, 입력, 점검, 제출을 할 수 없다. */
-function requireActive(projectEvaluator: ProjectEvaluator): void {
+/** 제외된 위원은 서약, 입력, 점검, 제출을 할 수 없다. 관리자가 게시를 중지한 동안에는 아무도 할 수 없다. */
+function requireActive(project: Project, projectEvaluator: ProjectEvaluator): void {
   if (projectEvaluator.status !== 'ACTIVE') fail('FORBIDDEN', '이 사업의 평가에서 제외되었습니다. 담당자에게 문의해 주세요.')
+  if (!project.isPublished) fail('CONFLICT', SUSPENDED_MESSAGE)
 }
 
 /**
  * 평가를 입력하거나 제출할 수 있는 상태인지 본다.
- * 사업이 평가중이고, 위원이 제외되지 않았고, 서약 두 가지를 모두 냈고, 이해충돌 신고가 없어야 한다.
+ * 사업이 평가중이고 게시되어 있고, 위원이 제외되지 않았고, 서약 두 가지를 모두 냈고, 이해충돌 신고가 없어야 한다.
  */
 function requireEvaluable(db: Db, project: Project, projectEvaluator: ProjectEvaluator): void {
-  requireActive(projectEvaluator)
+  requireActive(project, projectEvaluator)
   if (project.status === 'CONFIRMED') fail('CONFLICT', '평가 결과가 확정되어 더 이상 입력하거나 제출할 수 없습니다.')
   if (project.status !== 'OPEN') fail('CONFLICT', '아직 평가가 시작되지 않았습니다.')
   const state = pledgeStateOf(db, projectEvaluator.id)
@@ -54,6 +57,13 @@ function requireEvaluable(db: Db, project: Project, projectEvaluator: ProjectEva
     fail('CONFLICT', '이해충돌 "해당 있음"으로 제출되어 평가를 진행할 수 없습니다. 담당자가 확인하고 있습니다.')
   }
   if (state !== 'DONE') fail('CONFLICT', '보안서약서와 이해충돌 확인서를 먼저 제출해야 평가할 수 있습니다.')
+}
+
+/** 초기화하기 전의 화면에서 보낸 저장인지 본다. */
+function requireSameReset(db: Db, projectEvaluator: ProjectEvaluator, resetAt: string | null | undefined): void {
+  if (resetAt !== undefined && resetAt !== pendingResetAt(db, projectEvaluator)) {
+    fail('CONFLICT', '담당자가 평가를 초기화했습니다. 화면을 새로 고친 뒤 처음부터 다시 평가해 주세요.')
+  }
 }
 
 /** 입력 대상 평가표를 찾거나(없으면 만든다) 수정할 수 있는 상태인지 본다. */
@@ -101,8 +111,8 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
         const project = db.projects.find((row) => row.id === projectEvaluator.projectId)
         // 준비 중인 사업은 평가위원에게 보이지 않는다.
         if (project === undefined || project.status === 'DRAFT') continue
-        const excluded = projectEvaluator.status === 'EXCLUDED'
-        const vendors = excluded ? [] : activeVendors(db, project.id)
+        const step = evaluatorStep(db, project, projectEvaluator)
+        const vendors = step === 'EXCLUDED' || step === 'SUSPENDED' ? [] : activeVendors(db, project.id)
         const leaves = qualLeavesOf(db, project.id)
         cards.push({
           projectId: project.id,
@@ -110,7 +120,7 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
           evalAt: project.evalAt,
           evalPlace: project.evalPlace,
           projectStatus: project.status,
-          step: evaluatorStep(db, project, projectEvaluator),
+          step,
           vendorCount: vendors.length,
           completedVendorCount: vendors.filter((vendor) =>
             isFilledIn(db, project, findEvaluation(db, projectEvaluator.id, vendor.id), leaves),
@@ -135,7 +145,7 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
     async signPledge(projectId, pledgeType, input) {
       return ctx.write((db) => {
         const { me, project, projectEvaluator } = scope(db, projectId)
-        requireActive(projectEvaluator)
+        requireActive(project, projectEvaluator)
         if (project.status !== 'OPEN') fail('CONFLICT', '평가중인 사업에서만 서약서를 제출할 수 있습니다.')
         if (pledgeType !== 'SECURITY' && pledgeType !== 'CONFLICT') fail('VALIDATION', '서약서의 종류가 올바르지 않습니다.')
         const template = db.pledgeTemplates.find((row) => row.pledgeType === pledgeType && row.isActive)
@@ -185,10 +195,11 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
       })
     },
 
-    async saveScore(projectId, projectVendorId, criterionId, input) {
+    async saveScore(projectId, projectVendorId, criterionId, input, resetAt) {
       return ctx.write((db) => {
         const { project, projectEvaluator } = scope(db, projectId)
         requireEvaluable(db, project, projectEvaluator)
+        requireSameReset(db, projectEvaluator, resetAt)
         const projectVendor = myVendor(db, project, projectVendorId)
         const criterion = qualLeavesOf(db, projectId).find((row) => row.id === criterionId)
         if (criterion === undefined) fail('NOT_FOUND', '평가항목을 찾을 수 없습니다.')
@@ -250,10 +261,11 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
       })
     },
 
-    async saveOverallComment(projectId, projectVendorId, comment) {
+    async saveOverallComment(projectId, projectVendorId, comment, resetAt) {
       return ctx.write((db) => {
         const { project, projectEvaluator } = scope(db, projectId)
         requireEvaluable(db, project, projectEvaluator)
+        requireSameReset(db, projectEvaluator, resetAt)
         const evaluation = editableEvaluation(ctx, db, projectEvaluator, myVendor(db, project, projectVendorId))
         evaluation.overallComment = clean(comment)
         touch(ctx, db, projectEvaluator.id)
@@ -264,7 +276,7 @@ export function createEvaluatorApi(ctx: Ctx): EvaluatorApi {
     async checkSubmit(projectId) {
       const db = ctx.read()
       const { project, projectEvaluator } = scope(db, projectId)
-      requireActive(projectEvaluator)
+      requireActive(project, projectEvaluator)
       return submitChecks(db, project, projectEvaluator)
     },
 

@@ -23,7 +23,7 @@ export interface EvaluatorMailCardProps {
 
 export function EvaluatorMailCard({ project, departmentName, rows }: EvaluatorMailCardProps) {
   const [params] = useSearchParams()
-  const isOpen = project.status === 'OPEN'
+  const isOpen = project.status === 'OPEN' && project.isPublished
   // 진행현황의 "안내 메일" 링크로 왔으면 아직 제출하지 않은 위원을 고른 채로 연다.
   const [fromProgress, setFromProgress] = useState(() => wantsUnsubmittedMail(params))
   const [composing, setComposing] = useState(fromProgress)
@@ -52,6 +52,9 @@ export function EvaluatorMailCard({ project, departmentName, rows }: EvaluatorMa
       >
         <div className="stack">
           {project.status === 'DRAFT' && <p className="text-muted">안내 메일은 평가를 개시한 뒤에 쓸 수 있습니다.</p>}
+          {project.status === 'OPEN' && !project.isPublished && (
+            <p className="text-muted">게시를 중지한 동안에는 보낼 수 없습니다. 기본정보나 진행현황에서 게시를 시작한 뒤에 보내세요.</p>
+          )}
           {project.status === 'CONFIRMED' && (
             <p className="text-muted">결과가 확정된 사업에서는 새로 보내지 않습니다. 지난 기록만 볼 수 있습니다.</p>
           )}

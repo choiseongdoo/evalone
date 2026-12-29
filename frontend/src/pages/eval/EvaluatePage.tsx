@@ -27,6 +27,7 @@ import {
 } from '../../features/eval/model'
 import type { ItemValue, VendorProgress } from '../../features/eval/model'
 import { ProposalButtons } from '../../features/eval/ProposalButtons'
+import { QuantCriteriaCard } from '../../features/eval/QuantCriteriaCard'
 import type { SavePatch } from '../../features/eval/saveLine'
 import { useAutoSave } from '../../features/eval/useAutoSave'
 import { VendorBar } from '../../features/eval/VendorBar'
@@ -99,7 +100,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   const readOnly = view.project.status !== 'OPEN' || evaluation?.status === 'SUBMITTED'
   const reopened = evaluation?.status === 'REOPENED'
 
-  const autoSave = useAutoSave(saveLine, String(projectVendorId))
+  const autoSave = useAutoSave(saveLine, String(projectVendorId), view.resetAt)
 
   // 화면의 값. 저장된 값(앞서 떠날 때 보낸 저장이 남아 있으면 그 값)으로 시작하고, 고치는 중이 아닌 칸은 새로 읽은 저장값을 따라간다.
   const stored = useMemo(() => storedValues(view, projectVendorId), [view, projectVendorId])
@@ -216,7 +217,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
   )
 
   function saveItem(leaf: Criterion, patch: ScorePatch, delay: number) {
-    autoSave.schedule(itemKey(leaf.id), patch, (merged) => api.saveScore(projectId, projectVendorId, leaf.id, merged), delay)
+    autoSave.schedule(itemKey(leaf.id), patch, (merged) => api.saveScore(projectId, projectVendorId, leaf.id, merged, view.resetAt), delay)
   }
 
   /** 보내지 않은 점수를 버린다. 저장된 점수가 없으면 의견만 따로 저장할 수 없으므로 의견도 화면에만 둔다. */
@@ -285,7 +286,7 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
     autoSave.schedule(
       OVERALL_KEY,
       { comment: text },
-      (patch) => api.saveOverallComment(projectId, projectVendorId, patch.comment),
+      (patch) => api.saveOverallComment(projectId, projectVendorId, patch.comment, view.resetAt),
       TEXT_DELAY,
     )
   }
@@ -406,6 +407,8 @@ function VendorForm({ vendor }: { vendor: Vendor }) {
           </Card>
         ))}
 
+        <QuantCriteriaCard criteria={view.quantCriteria} />
+
         <Card title={commentRequired ? '종합의견(필수)' : '종합의견(선택)'} headingLevel={3}>
           <div id={OVERALL_ANCHOR} className="eval-overall">
             <Field
@@ -466,6 +469,6 @@ export default function EvaluatePage() {
   const vendor = view.vendors.find((row) => row.projectVendorId === projectVendorId)
   // 없는 업체 주소는 사업 틀이 알맞은 화면으로 보낸다.
   if (vendor === undefined) return null
-  // 업체가 바뀌면 입력 상태를 새로 만든다.
-  return <VendorForm key={projectVendorId} vendor={vendor} />
+  // 업체가 바뀌거나 담당자가 평가를 초기화하면 입력 상태를 새로 만든다.
+  return <VendorForm key={`${projectVendorId}:${view.resetAt}`} vendor={vendor} />
 }

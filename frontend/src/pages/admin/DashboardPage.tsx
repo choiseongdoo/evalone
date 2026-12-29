@@ -11,6 +11,7 @@ import { OpenProjectCard } from '../../features/results/OpenProjectCard'
 import '../../features/results/results.css'
 import { useApiQuery } from '../../hooks'
 import {
+  Badge,
   ButtonLink,
   Card,
   cx,
@@ -115,7 +116,17 @@ export default function DashboardPage() {
                         key: 'status',
                         header: '상태',
                         align: 'center',
-                        render: (item) => <StatusBadge kind="projectStatus" value={item.project.status} />,
+                        render: (item) => (
+                          <>
+                            <StatusBadge kind="projectStatus" value={item.project.status} />
+                            {!item.project.isPublished && (
+                              <>
+                                {' '}
+                                <Badge tone="warning">게시 중지</Badge>
+                              </>
+                            )}
+                          </>
+                        ),
                       },
                       {
                         key: 'evalAt',

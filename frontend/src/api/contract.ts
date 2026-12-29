@@ -26,6 +26,7 @@ import type {
   Department,
   EvalType,
   Evaluation,
+  EvaluationReset,
   EvaluationStatus,
   EvaluatorMail,
   EvaluatorType,
@@ -232,6 +233,7 @@ export interface ProjectSummary {
 }
 
 export interface ProjectBasicInput {
+  /** 새 사업을 등록할 때 비워 두면 등록하는 해의 다음 연번(예: 20270001)을 매긴다. 수정할 때는 비울 수 없다(VALIDATION). */
   code: string
   name: string
   /**
@@ -328,7 +330,13 @@ export interface AdminProjectApi {
   /** 점검을 통과하지 못하면 ApiError('CHECK_FAILED') */
   openProject(projectId: Id): Promise<Project>
   /**
-   * 점수나 의견이 입력된 평가가 하나도 없을 때만. 내용이 빈 평가표 행은 함께 지운다.
+   * 평가위원에게 게시를 중지하거나 다시 시작한다. OPEN, CONFIRMED에서만. 중지할 때는 reason이 필수다.
+   * 중지하면 평가위원은 사업명과 중지 안내만 보고, 서약, 입력, 제출, 제안서 열람, 변경 요청, 출력을 할 수 없다(CONFLICT).
+   * 입력한 내용은 그대로 남는다. 사업 상태는 바뀌지 않고 관리자의 일은 막지 않는다. 안내 메일만 보낼 수 없다.
+   */
+  setPublished(projectId: Id, published: boolean, reason?: string): Promise<Project>
+  /**
+   * 점수나 의견이 입력된 평가와 변경 요청 기록이 하나도 없을 때만. 내용이 빈 평가표 행은 함께 지운다.
    * 업체 구성이 바뀔 수 있으므로 유효한 이해충돌 확인서를 무효로 하고 다시 받는다.
    */
   cancelOpen(projectId: Id): Promise<Project>
@@ -425,7 +433,7 @@ export interface AdminParticipantApi {
   resetPledges(projectEvaluatorId: Id): Promise<ProjectEvaluatorView>
 
   /**
-   * 평가위원 안내 메일(선택 기능). OPEN에서만. 제외된 위원과 이메일이 없는 위원에게는 보낼 수 없다(VALIDATION, 한 통도 보내지 않는다).
+   * 평가위원 안내 메일(선택 기능). OPEN이고 게시 중일 때만. 제외된 위원과 이메일이 없는 위원에게는 보낼 수 없다(VALIDATION, 한 통도 보내지 않는다).
    * subject와 body의 치환 자리({성명} 등)는 구현이 domain/mailTemplate의 renderMail로 위원마다 채운다.
    * 모르는 이름이나 괄호가 맞지 않는 자리가 있으면 VALIDATION(domain/mailRules의 mailTemplateProblems).
    * 링크는 로그인이 필요한 평가 화면 주소다. 비밀번호, 업체명, 입찰가격은 넣지 않는다.
@@ -477,6 +485,8 @@ export interface ProgressRow {
   }[]
   /** 모든 칸이 SUBMITTED면 true */
   allSubmitted: boolean
+  /** 초기화할 입력이 있는지. 칸이 없는 제외된 업체에 입력한 것도 포함한다. */
+  hasInput: boolean
   lastSeenAt: IsoDateTime | null
 }
 
@@ -498,6 +508,8 @@ export interface EvaluationSheet {
   vendorName: string
   /** QUAL 항목 전체(상위 포함), sortOrder 순 */
   criteria: Criterion[]
+  /** QUANT 항목 전체(상위 포함), sortOrder 순. 담당 부서가 평가하는 항목이라 점수는 없다. 가격 항목은 싣지 않는다. */
+  quantCriteria: Criterion[]
   gradeLevels: GradeLevel[]
   scores: Score[]
   /** 정성 합계 */
@@ -519,6 +531,11 @@ export interface ResultsView {
   evaluationIndex: { projectEvaluatorId: Id; projectVendorId: Id; evaluationId: Id }[]
   /** versions의 확정자·취소자 이름 */
   userNames: Record<Id, string>
+}
+
+export interface EvaluationResetView {
+  reset: EvaluationReset
+  resetByName: string
 }
 
 /** 확정할 때 관리자가 지정하는 조정. 동점 순위 지정과 협상적격 조정에 쓴다. */
@@ -545,6 +562,14 @@ export interface AdminResultApi {
   getResultVersion(resultVersionId: Id): Promise<{ version: ResultVersion; items: ResultItem[] }>
   /** 제출된 평가만. 작성 중인 평가는 ApiError('FORBIDDEN') */
   getEvaluationSheet(evaluationId: Id): Promise<EvaluationSheet>
+  /**
+   * 위원 한 명의 이 사업 평가(전 업체, 제외된 업체 포함)를 처음 상태로 되돌린다. OPEN에서만, 제외되지 않은 위원만, 사유 필수.
+   * 점수, 의견, 제출을 지우고 진행 중인 변경 요청은 CANCELLED로 끝낸다. 서약은 그대로 둔다.
+   * 제출되어 있던 점수는 EvaluationReset 기록에 남는다. 입력한 평가가 없으면 ApiError('CONFLICT').
+   */
+  resetEvaluations(projectEvaluatorId: Id, reason: string): Promise<EvaluationResetView>
+  /** 평가 초기화 기록, 최신부터 */
+  listEvaluationResets(projectId: Id): Promise<EvaluationResetView[]>
   /**
    * 확정 전 점검을 통과하지 못하면 ApiError('CHECK_FAILED').
    * 동점으로 순위가 갈리지 않았는데 지정하지 않았으면 ApiError('VALIDATION').
@@ -656,7 +681,7 @@ export interface AdminReportApi {
 // 평가위원
 // ---------------------------------------------------------------------------
 
-export type EvaluatorStep = 'PLEDGE' | 'CONFLICT_HOLD' | 'EVALUATE' | 'REVIEW' | 'DONE' | 'REEVALUATE' | 'EXCLUDED'
+export type EvaluatorStep = 'PLEDGE' | 'CONFLICT_HOLD' | 'EVALUATE' | 'REVIEW' | 'DONE' | 'REEVALUATE' | 'SUSPENDED' | 'EXCLUDED'
 
 /** E-01 내 평가의 카드 한 장 */
 export interface MyProjectCard {
@@ -669,7 +694,8 @@ export interface MyProjectCard {
    * 지금 해야 할 일.
    * PLEDGE: 서약 필요 / CONFLICT_HOLD: 이해충돌 신고 후 담당자 확인 대기 /
    * EVALUATE: 평가 입력 중 / REVIEW: 전 항목과 필수 종합의견 입력 완료, 제출 전 /
-   * DONE: 제출 완료 / REEVALUATE: 변경 요청이 승인되어 다시 평가 / EXCLUDED: 제외됨
+   * DONE: 제출 완료 / REEVALUATE: 변경 요청이 승인되어 다시 평가 /
+   * SUSPENDED: 관리자가 게시를 중지함(업체 수는 0) / EXCLUDED: 제외됨
    */
   step: EvaluatorStep
   vendorCount: number
@@ -678,7 +704,10 @@ export interface MyProjectCard {
   submittedAt: IsoDateTime | null
 }
 
-/** 평가위원이 한 사업에서 보는 전부. 입찰가격, 정량·가격 항목, 다른 위원의 정보는 없다. */
+/**
+ * 평가위원이 한 사업에서 보는 전부. 입찰가격, 가격 항목, 정량점수, 다른 위원의 정보는 없다.
+ * 제외되었거나 게시가 중지되었으면 업체, 평가항목, 평가, 변경 요청이 모두 빈 배열이다.
+ */
 export interface MyProjectView {
   project: {
     id: Id
@@ -716,15 +745,19 @@ export interface MyProjectView {
     orderNo: number
     proposals: Pick<Proposal, 'id' | 'docType' | 'originalName' | 'fileSize' | 'mimeType'>[]
   }[]
-  /** QUAL 항목만(상위 포함), sortOrder 순 */
+  /** 위원이 평가하는 QUAL 항목만(상위 포함), sortOrder 순 */
   criteria: Criterion[]
+  /** 담당 부서가 평가하는 QUANT 항목(상위 포함), sortOrder 순. 항목과 배점만 보여주며 점수는 없다. */
+  quantCriteria: Criterion[]
   gradeLevels: GradeLevel[]
   /** 정성 배점 합계 */
   qualMax: number
   /** 내 평가. 아직 입력하지 않은 업체는 없다. */
   evaluations: (Evaluation & { scores: Score[] })[]
-  /** 내 평가에 대한 변경 요청. 제외되었으면 빈 배열 */
+  /** 내 평가에 대한 변경 요청 */
   changeRequests: ChangeRequestView[]
+  /** 관리자가 내 평가를 초기화한 시각. 초기화된 적이 없거나 그 뒤에 다시 최종제출했으면 null */
+  resetAt: IsoDateTime | null
 }
 
 export interface EvaluatorApi {
@@ -744,14 +777,18 @@ export interface EvaluatorApi {
    * 항목 점수 임시저장. 서약을 마친 뒤에만, 평가가 DRAFT 또는 REOPENED일 때만.
    * 문항의 scoringMethod가 GRADE면 gradeLevelId를, DIRECT면 score를 준다.
    * 둘 다 null이면 그 항목의 입력을 지운다.
+   * resetAt은 화면이 보고 있는 MyProjectView.resetAt이다. 그 뒤에 평가가 초기화되었으면 CONFLICT로 거부해,
+   * 초기화 전에 적은 값이 늦게 도착해 되살아나지 않게 한다. 주지 않으면 견주지 않는다.
    */
   saveScore(
     projectId: Id,
     projectVendorId: Id,
     criterionId: Id,
     input: { gradeLevelId?: Id | null; score?: number | null; comment?: string | null },
+    resetAt?: IsoDateTime | null,
   ): Promise<MyProjectView>
-  saveOverallComment(projectId: Id, projectVendorId: Id, comment: string): Promise<MyProjectView>
+  /** resetAt은 saveScore와 같다. */
+  saveOverallComment(projectId: Id, projectVendorId: Id, comment: string, resetAt?: IsoDateTime | null): Promise<MyProjectView>
   /** 최종제출 점검 결과(빠진 항목, 빠진 종합의견) */
   checkSubmit(projectId: Id): Promise<CheckItem[]>
   /**

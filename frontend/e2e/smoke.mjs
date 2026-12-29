@@ -447,6 +447,68 @@ async function scenario(browser, baseUrl) {
     JSON.stringify(confirmedTotals),
   )
   await context.close()
+
+  await publishAndReset(browser, baseUrl)
+}
+
+/** 평가중인 사업의 게시 중지·시작과 위원 평가 초기화. 관리자와 평가위원이 같은 브라우저의 다른 탭을 쓴다. */
+async function publishAndReset(browser, baseUrl) {
+  step('게시 중지: 열어 둔 평가위원 화면이 멈추고, 다시 시작하면 이어서 한다')
+  const { context, page: admin } = await openContext(browser, { baseUrl, problems })
+  currentPage = admin
+  await resetDemoData(admin, '평가 진행 중')
+  await login(admin, 'admin1')
+  await admin.goto('/admin/projects/1/progress')
+  await admin.getByText('제출 5 / 7명').waitFor()
+
+  const writer = await context.newPage()
+  await login(writer, 'eval6')
+  await writer.waitForURL(/\/vendors\/\d+$/)
+  await writer.locator('.eval-item').first().waitFor()
+  const quantTable = writer.getByRole('table', { name: '정량평가 항목과 배점' })
+  check(
+    (await quantTable.locator('tbody tr').count()) > 0 && (await quantTable.locator('input, textarea').count()) === 0,
+    '평가 화면에 정량평가 항목과 배점이 읽기 전용으로 나옴',
+  )
+  const checkedBefore = await writer.locator('.eval-item input:checked').count()
+
+  await admin.getByRole('button', { name: '게시 중지', exact: true }).click()
+  await confirmDialog(admin, '게시 중지', '게시 중지', '제안서 파일 확인')
+  await writer.getByText('담당자가 평가를 잠시 멈췄습니다.').waitFor()
+  check((await writer.locator('.eval-item').count()) === 0, '평가위원 화면이 안내로 바뀌고 평가표가 사라짐')
+  await admin.locator('.app-project__header').getByText('게시 중지', { exact: true }).waitFor()
+  await admin.getByRole('button', { name: '게시 시작', exact: true }).click()
+  await confirmDialog(admin, '게시 시작', '게시 시작')
+  await writer.locator('.eval-item').first().waitFor()
+  check((await writer.locator('.eval-item input:checked').count()) === checkedBefore, '게시를 시작하면 입력한 점수가 그대로 다시 나옴')
+  await writer.close()
+
+  step('평가 초기화: 제출한 위원이 처음부터 다시 평가하고, 지운 점수는 기록에 남는다')
+  const submitted = await context.newPage()
+  await login(submitted, 'eval1')
+  await submitted.waitForURL(/\/done$/)
+  await submitted.getByText('정량평가(담당 부서 평가)').first().waitFor()
+  ok('제출한 평가표에도 정량평가 항목이 나옴')
+  await admin.getByRole('button', { name: '평가위원1 위원의 평가 초기화' }).click()
+  await confirmDialog(admin, '평가 초기화', '평가 초기화', '다른 업체의 제안서를 보고 평가함')
+  await admin.getByText('제출 4 / 7명').waitFor()
+  await submitted.getByText('담당자가 평가를 초기화했습니다.').waitFor()
+  await submitted.waitForURL((url) => !url.pathname.endsWith('/done'))
+  ok('제출 수가 줄고, 평가위원에게 다시 평가하라는 안내가 나옴')
+  const vendorId = await submitted.evaluate(async () => {
+    const { api } = await import('/src/api/index.ts')
+    return (await api.getMyProject(1)).vendors[0].projectVendorId
+  })
+  await submitted.goto(`/eval/projects/1/vendors/${vendorId}`)
+  await submitted.locator('.eval-item').first().waitFor()
+  check((await submitted.locator('.eval-item input:checked').count()) === 0, '초기화한 위원의 평가표가 비어 있음')
+  await submitted.close()
+
+  await admin.goto('/admin/projects/1/changes')
+  const resets = admin.locator('section.ui-card').filter({ has: admin.getByRole('heading', { name: '평가 초기화 기록', exact: true }) })
+  await resets.getByText('다른 업체의 제안서를 보고 평가함').waitFor()
+  check((await resets.locator('details').count()) === 3, '초기화 기록에 업체 3곳의 지워진 점수가 남음')
+  await context.close()
 }
 
 async function main() {

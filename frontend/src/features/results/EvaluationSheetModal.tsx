@@ -65,6 +65,7 @@ function groupCriteria(criteria: Criterion[]): SheetGroup[] {
 export function EvaluationSheetBody({ sheet }: { sheet: EvaluationSheet }) {
   const { evaluation } = sheet
   const groups = groupCriteria(sheet.criteria)
+  const quantLeaves = groupCriteria(sheet.quantCriteria).flatMap((group) => group.leaves.map((leaf) => ({ leaf, parent: group.parent })))
   const scoreByCriterion = new Map(sheet.scores.map((score) => [score.criterionId, score]))
   const gradeLabel = new Map(sheet.gradeLevels.map((grade) => [grade.id, grade.label]))
   // 입력 방식은 문항마다 다르다. 등급을 고르는 문항이 하나라도 있으면 등급 열을 두고, 직접 입력 문항은 "-"로 둔다.
@@ -151,10 +152,22 @@ export function EvaluationSheetBody({ sheet }: { sheet: EvaluationSheet }) {
                 ...leafRows,
               ]
             })}
+            {quantLeaves.map(({ leaf, parent }) => (
+              <tr key={leaf.id}>
+                <th scope="row">
+                  {parent !== null && `${parent.name} - `}
+                  {leaf.name}
+                </th>
+                <td className="is-right">{formatNumber(leaf.maxScore)}</td>
+                {byGrade && <td className="is-center">-</td>}
+                <td className="is-right">-</td>
+                <td>정량평가(담당 부서 평가)</td>
+              </tr>
+            ))}
           </tbody>
           <tfoot>
             <tr>
-              <td>합계</td>
+              <td>{quantLeaves.length > 0 ? '정성 합계' : '합계'}</td>
               <td className="is-right">{formatNumber(sheet.qualMax)}</td>
               {byGrade && <td />}
               <td className="is-right">{formatNumber(sheet.total)}</td>
